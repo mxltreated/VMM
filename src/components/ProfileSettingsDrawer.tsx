@@ -18,6 +18,12 @@ interface ProfileSettingsDrawerProps {
   onClose: () => void;
   onSave: (profileId: string, settings: ProfileSettings) => Promise<void>;
   onSnapshotVersions: (profileId: string) => Promise<void>;
+  onSetModPin: (
+    profileId: string,
+    modid: string,
+    version: string | null
+  ) => Promise<void>;
+  onClearModPins: (profileId: string) => Promise<void>;
 }
 
 const RAM_PRESETS: { label: string; mb: number | null }[] = [
@@ -35,6 +41,8 @@ export function ProfileSettingsDrawer({
   onClose,
   onSave,
   onSnapshotVersions,
+  onSetModPin,
+  onClearModPins,
 }: ProfileSettingsDrawerProps) {
   const [gameVersion, setGameVersion] = useState('');
   const [exePathOverride, setExePathOverride] = useState('');
@@ -181,7 +189,7 @@ export function ProfileSettingsDrawer({
                 className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] text-[11px] font-medium text-zinc-200 cursor-pointer"
               >
                 <Camera className="w-3 h-3 text-amber-400" />
-                <span>{snapshotting ? 'Snapshotting...' : 'Snapshot Mod Versions'}</span>
+                <span>{snapshotting ? 'Pinning...' : 'Pin Current Versions'}</span>
               </button>
             </div>
 
@@ -212,28 +220,61 @@ export function ProfileSettingsDrawer({
             </div>
 
             {pinnedEntries.length > 0 && (
-              <div className="rounded-xl bg-[#161922] border border-white/[0.06] p-3 space-y-1.5 max-h-40 overflow-y-auto">
-                <div className="text-[11px] font-medium text-zinc-400">
-                  Pinned Mod Versions ({pinnedEntries.length})
+              <div className="rounded-xl bg-[#161922] border border-white/[0.06] p-3 space-y-2 max-h-48 overflow-y-auto">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[11px] font-medium text-zinc-400">
+                    Pinned Mod Versions ({pinnedEntries.length})
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void onClearModPins(profile.id)}
+                    className="text-[11px] text-zinc-400 hover:text-rose-300 cursor-pointer"
+                  >
+                    Clear All
+                  </button>
                 </div>
-                {pinnedEntries.map(([modid, pinnedVer]) => {
-                  const installed = localMods.find(
-                    (m) => m.modid.toLowerCase() === modid.toLowerCase()
-                  );
-                  const drifted = installed && installed.version !== pinnedVer;
-                  return (
-                    <div
-                      key={modid}
-                      className="flex items-center justify-between text-[11px] font-mono"
-                    >
-                      <span className="text-zinc-300 truncate">{modid}</span>
-                      <span className={drifted ? 'text-amber-300' : 'text-zinc-500'}>
-                        v{pinnedVer}
-                        {drifted ? ` (now v${installed.version})` : ''}
-                      </span>
-                    </div>
-                  );
-                })}
+                <div className="space-y-1.5">
+                  {pinnedEntries.map(([modid, pinnedVer]) => {
+                    const installed = localMods.find(
+                      (m) => m.modid.toLowerCase() === modid.toLowerCase()
+                    );
+                    const drifted = installed && installed.version !== pinnedVer;
+                    return (
+                      <div
+                        key={modid}
+                        className="flex items-center justify-between gap-2 text-[11px] font-mono"
+                      >
+                        <span className="text-zinc-300 truncate">{modid}</span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className={drifted ? 'text-amber-300' : 'text-zinc-500'}>
+                            v{pinnedVer}
+                            {drifted ? ` (now v${installed.version})` : ''}
+                          </span>
+                          {drifted && installed && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void onSetModPin(profile.id, modid, installed.version)
+                              }
+                              title={`Re-pin to installed v${installed.version}`}
+                              className="px-1.5 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 text-[10px] font-sans font-semibold text-amber-300 cursor-pointer"
+                            >
+                              Re-pin
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void onSetModPin(profile.id, modid, null)}
+                            title={`Unpin ${modid}`}
+                            className="p-0.5 rounded text-zinc-500 hover:text-rose-300 hover:bg-rose-500/10 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </section>

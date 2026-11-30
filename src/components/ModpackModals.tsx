@@ -13,22 +13,42 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api/tauri';
-import type { ModProfile, ModpackImportPreview, ModpackImportResult } from '../types';
+import type {
+  ModProfile,
+  ModpackImportPreview,
+  ModpackImportResult,
+  SnapshotSummary,
+} from '../types';
 
 interface ExportModpackModalProps {
-  profile: ModProfile;
+  profile?: ModProfile;
+  snapshot?: SnapshotSummary;
   onClose: () => void;
   onError: (msg: string) => void;
 }
 
 export function ExportModpackModal({
   profile,
+  snapshot,
   onClose,
   onError,
 }: ExportModpackModalProps) {
-  const [packName, setPackName] = useState(profile.name);
+  const defaultName = snapshot
+    ? `${snapshot.profileName} - ${snapshot.label}`
+    : (profile?.name ?? 'Modpack');
+  const defaultDescription = snapshot
+    ? (snapshot.note ?? '')
+    : (profile?.settings.notes ?? '');
+  const modCount = snapshot
+    ? snapshot.modCount
+    : (profile?.enabledModids.length ?? 0);
+  const headerSubject = snapshot
+    ? `${snapshot.profileName} (${snapshot.label})`
+    : (profile?.name ?? 'Modpack');
+
+  const [packName, setPackName] = useState(defaultName);
   const [author, setAuthor] = useState('');
-  const [description, setDescription] = useState(profile.settings.notes ?? '');
+  const [description, setDescription] = useState(defaultDescription);
   const [includeConfigs, setIncludeConfigs] = useState(false);
   const [shareCode, setShareCode] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -36,14 +56,22 @@ export function ExportModpackModal({
   const [exportedPath, setExportedPath] = useState<string | null>(null);
 
   const handleGenerateCode = async () => {
+    if (!snapshot && !profile) return;
     setBusy(true);
     try {
-      const code = await api.generateModpackCode({
-        profileId: profile.id,
-        packName,
-        author,
-        description,
-      });
+      const code = snapshot
+        ? await api.generateSnapshotModpackCode({
+            snapshotId: snapshot.id,
+            packName,
+            author,
+            description,
+          })
+        : await api.generateModpackCode({
+            profileId: profile!.id,
+            packName,
+            author,
+            description,
+          });
       setShareCode(code);
       await navigator.clipboard.writeText(code);
       setCopied(true);
@@ -56,6 +84,7 @@ export function ExportModpackModal({
   };
 
   const handleExportFile = async () => {
+    if (!snapshot && !profile) return;
     const ext = includeConfigs ? 'vmmpack.zip' : 'vmmpack.json';
     const safeBase = packName.trim().toLowerCase().replace(/[^a-z0-9-_]+/g, '-') || 'modpack';
     const dest = await saveDialog({
@@ -68,14 +97,25 @@ export function ExportModpackModal({
 
     setBusy(true);
     try {
-      await api.exportModpackFile({
-        profileId: profile.id,
-        destPath: dest,
-        packName,
-        author,
-        description,
-        includeConfigs,
-      });
+      if (snapshot) {
+        await api.exportSnapshotModpackFile({
+          snapshotId: snapshot.id,
+          destPath: dest,
+          packName,
+          author,
+          description,
+          includeConfigs,
+        });
+      } else {
+        await api.exportModpackFile({
+          profileId: profile!.id,
+          destPath: dest,
+          packName,
+          author,
+          description,
+          includeConfigs,
+        });
+      }
       setExportedPath(dest);
     } catch (err) {
       onError(err instanceof Error ? err.message : String(err));
@@ -88,10 +128,10 @@ export function ExportModpackModal({
     <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
       <div className="w-full max-w-lg rounded-2xl bg-[#141720] border border-white/[0.08] shadow-2xl overflow-hidden">
         <div className="px-5 py-4 border-b border-white/[0.06] flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <Share2 className="w-4 h-4 text-amber-400" />
-            <h2 className="text-sm font-semibold text-zinc-100">
-              Share Modpack — {profile.name}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Share2 className="w-4 h-4 text-amber-400 shrink-0" />
+            <h2 className="text-sm font-semibold text-zinc-100 truncate">
+              Share Modpack — {headerSubject}
             </h2>
           </div>
           <button
@@ -145,10 +185,14 @@ export function ExportModpackModal({
             />
             <div>
               <div className="text-zinc-200 font-medium">
-                Include ModConfig/ files (exports .vmmpack.zip)
+                {snapshot
+                  ? `Include ModConfig files from snapshot (${snapshot.configCount} file${snapshot.configCount === 1 ? '' : 's'})`
+                  : 'Include ModConfig/ files (exports .vmmpack.zip)'}
               </div>
               <div className="text-[11px] text-zinc-500">
-                Bundles your tweaked mod configs alongside the manifest.
+                {snapshot
+                  ? 'Bundles historical mod configs captured in this snapshot (.vmmpack.zip).'
+                  : 'Bundles your tweaked mod configs alongside the manifest.'}
               </div>
             </div>
           </label>
@@ -156,7 +200,7 @@ export function ExportModpackModal({
           {shareCode && (
             <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 space-y-1.5">
               <div className="flex items-center justify-between text-emerald-300 font-medium">
-                <span>Share Code ({profile.enabledModids.length} mods)</span>
+                <span>Share Code ({modCount} mods)</span>
                 <button
                   onClick={() => {
                     navigator.clipboard.writeText(shareCode);

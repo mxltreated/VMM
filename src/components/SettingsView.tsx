@@ -6,6 +6,8 @@ import {
   Copy,
   Download,
   FolderOpen,
+  HardDrive,
+  History,
   Loader2,
   Lock,
   Palette,
@@ -17,12 +19,15 @@ import {
   Wand2,
 } from 'lucide-react';
 import { api } from '../api/tauri';
+import { formatSnapshotBytes } from '../utils/snapshots';
 import { applyTheme, resolveThemeId, THEME_PRESETS } from '../utils/themes';
-import type { AppSettings, AppUpdateInfo } from '../types';
+import type { AppSettings, AppUpdateInfo, SnapshotStorageStats } from '../types';
 
 interface SettingsViewProps {
   settings: AppSettings;
+  snapshotStats: SnapshotStorageStats | null;
   onSaveSettings: (next: AppSettings) => Promise<void>;
+  onRefreshSnapshotStats: () => Promise<void>;
   onOpenOnboarding: () => void;
   onResetOnboarding?: () => Promise<void> | void;
   onRefreshMods?: () => Promise<void> | void;
@@ -30,9 +35,18 @@ interface SettingsViewProps {
   onDisableDevMode?: () => void;
 }
 
+const RETENTION_PRESETS: { label: string; value: number }[] = [
+  { label: '5 per profile', value: 5 },
+  { label: '10 per profile', value: 10 },
+  { label: '20 per profile', value: 20 },
+  { label: 'Unlimited', value: 0 },
+];
+
 export function SettingsView({
   settings,
+  snapshotStats,
   onSaveSettings,
+  onRefreshSnapshotStats,
   onOpenOnboarding,
   onResetOnboarding,
   onRefreshMods,
@@ -45,6 +59,9 @@ export function SettingsView({
   const [autoCheckUpdates, setAutoCheckUpdates] = useState(
     settings.autoCheckUpdates ?? false
   );
+  const [includeBetaUpdates, setIncludeBetaUpdates] = useState(
+    settings.includeBetaUpdates ?? false
+  );
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
   const [cacheCleared, setCacheCleared] = useState(false);
@@ -54,6 +71,11 @@ export function SettingsView({
   const [appUpdateErr, setAppUpdateErr] = useState<string | null>(null);
   const [copiedDiag, setCopiedDiag] = useState(false);
   const [rescanningMods, setRescanningMods] = useState(false);
+  const [confirmClearAutoSnapshots, setConfirmClearAutoSnapshots] = useState(false);
+  const [clearingAutoSnapshots, setClearingAutoSnapshots] = useState(false);
+
+  const autoSnapshotsEnabled = settings.autoSnapshotsEnabled ?? true;
+  const maxAutoSnapshots = settings.maxAutoSnapshotsPerProfile ?? 10;
 
   const pickExe = async () => {
     const selected = await open({
@@ -94,6 +116,7 @@ export function SettingsView({
         dataPath: dataPath.trim() || null,
         launchArgs: launchArgs.trim() || null,
         autoCheckUpdates,
+        includeBetaUpdates,
       });
       setSavedToast(true);
       setTimeout(() => setSavedToast(false), 2000);
@@ -311,6 +334,148 @@ export function SettingsView({
         </div>
       </div>
 
+      {/* Profile Snapshots & Rollback */}
+      <div className="p-6 rounded-2xl bg-[#141720] border border-white/[0.06] space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
+              <History className="w-4 h-4 text-amber-400" />
+              <span>Profile Snapshots</span>
+            </h2>
+            <p className="text-xs text-zinc-500 mt-1">
+              Offline deduplicated backups of mod archives, ModConfig files, and profile settings.
+            </p>
+          </div>
+          {snapshotStats && (
+            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0e1015] border border-white/[0.06] text-[11px] text-zinc-300">
+              <HardDrive className="w-3.5 h-3.5 text-amber-400" />
+              <span>
+                {snapshotStats.totalSnapshots} snapshots ({snapshotStats.manualSnapshots} manual,{' '}
+                {snapshotStats.autoSnapshots} auto) •{' '}
+                {formatSnapshotBytes(snapshotStats.totalDiskBytes)} deduplicated
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between gap-4 pt-1">
+          <div>
+            <div className="text-xs font-medium text-zinc-200">
+              Auto-snapshot before bulk updates &amp; modpack imports
+            </div>
+            <div className="text-[11px] text-zinc-500">
+              Automatically saves a safety snapshot before Update All, Modpack Import/Sync, and Rollback.
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={autoSnapshotsEnabled}
+            onClick={() =>
+              void onSaveSettings({
+                ...settings,
+                autoSnapshotsEnabled: !autoSnapshotsEnabled,
+              })
+            }
+            className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+              autoSnapshotsEnabled ? 'bg-amber-500' : 'bg-zinc-700'
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                autoSnapshotsEnabled ? 'translate-x-4' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+
+        <div className="space-y-2 pt-1">
+          <div className="text-xs font-medium text-zinc-300">
+            Auto-Snapshot Retention (Manual snapshots are never auto-deleted)
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {RETENTION_PRESETS.map((preset) => {
+              const active = maxAutoSnapshots === preset.value;
+              return (
+                <button
+                  key={preset.value}
+                  type="button"
+                  onClick={() =>
+                    void onSaveSettings({
+                      ...settings,
+                      maxAutoSnapshotsPerProfile: preset.value,
+                    })
+                  }
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-amber-500 text-zinc-950 font-semibold'
+                      : 'bg-[#161922] text-zinc-300 border border-white/[0.07] hover:bg-white/[0.06]'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => void api.openSnapshotsFolder()}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1c202c] hover:bg-white/[0.08] border border-white/[0.07] text-xs text-zinc-200 cursor-pointer"
+          >
+            <FolderOpen className="w-3.5 h-3.5 text-zinc-400" />
+            <span>Open Snapshots Folder</span>
+          </button>
+
+          {confirmClearAutoSnapshots ? (
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-rose-300">
+                Delete all {snapshotStats?.autoSnapshots ?? 0} auto-snapshots?
+              </span>
+              <button
+                type="button"
+                onClick={() => setConfirmClearAutoSnapshots(false)}
+                className="px-2 py-1 rounded text-zinc-400 hover:text-zinc-200 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={clearingAutoSnapshots}
+                onClick={async () => {
+                  setClearingAutoSnapshots(true);
+                  try {
+                    await api.pruneProfileAutoSnapshots({
+                      profileId: null,
+                      keepPerProfile: 0,
+                    });
+                    await onRefreshSnapshotStats();
+                    setConfirmClearAutoSnapshots(false);
+                  } finally {
+                    setClearingAutoSnapshots(false);
+                  }
+                }}
+                className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {clearingAutoSnapshots ? 'Clearing...' : 'Confirm Clear'}
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={!snapshotStats || snapshotStats.autoSnapshots === 0}
+              onClick={() => setConfirmClearAutoSnapshots(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-rose-500/15 hover:text-rose-300 border border-white/[0.07] text-xs text-zinc-300 cursor-pointer disabled:opacity-40"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Clear Auto-Snapshots</span>
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Storage & Folder Shortcuts */}
       <div className="p-6 rounded-2xl bg-[#141720] border border-white/[0.06] space-y-4">
         <div>
@@ -377,7 +542,7 @@ export function SettingsView({
               setCheckingAppUpdate(true);
               setAppUpdateErr(null);
               try {
-                const info = await api.checkAppUpdate();
+                const info = await api.checkAppUpdate(includeBetaUpdates);
                 setAppUpdateInfo(info);
               } catch (err) {
                 setAppUpdateErr(err instanceof Error ? err.message : String(err));
@@ -396,6 +561,39 @@ export function SettingsView({
           </button>
         </div>
 
+        <div className="flex items-center justify-between gap-4 pt-1 border-t border-white/[0.06]">
+          <div className="pt-2">
+            <div className="text-xs font-medium text-zinc-200">
+              Opt in to Beta Releases
+            </div>
+            <div className="text-[11px] text-zinc-500">
+              Include pre-release beta builds when checking for VMM updates.
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={includeBetaUpdates}
+            onClick={() => {
+              const next = !includeBetaUpdates;
+              setIncludeBetaUpdates(next);
+              void onSaveSettings({
+                ...settings,
+                includeBetaUpdates: next,
+              });
+            }}
+            className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+              includeBetaUpdates ? 'bg-amber-500' : 'bg-zinc-700'
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                includeBetaUpdates ? 'translate-x-4' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+
         {appUpdateErr && (
           <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-300">
             {appUpdateErr}
@@ -404,12 +602,19 @@ export function SettingsView({
 
         {appUpdateInfo && (
           <div className="p-3.5 rounded-xl bg-[#0e1015] border border-white/[0.06] space-y-2 text-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-zinc-200 font-medium">
-                {appUpdateInfo.updateAvailable
-                  ? `Update available: v${appUpdateInfo.latestVersion} (current v${appUpdateInfo.currentVersion})`
-                  : `You are up to date (v${appUpdateInfo.currentVersion})`}
-              </span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-zinc-200 font-medium">
+                  {appUpdateInfo.updateAvailable
+                    ? `Update available: v${appUpdateInfo.latestVersion} (current v${appUpdateInfo.currentVersion})`
+                    : `You are up to date (v${appUpdateInfo.currentVersion})`}
+                </span>
+                {appUpdateInfo.isPrerelease && (
+                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-500/15 text-amber-400 border border-amber-500/30 shrink-0">
+                    BETA
+                  </span>
+                )}
+              </div>
               {appUpdateInfo.updateAvailable && (
                 <button
                   type="button"
@@ -422,7 +627,10 @@ export function SettingsView({
                     setInstallingAppUpdate(true);
                     setAppUpdateErr(null);
                     try {
-                      await api.installAppUpdate(appUpdateInfo.latestVersion);
+                      await api.installAppUpdate(
+                        appUpdateInfo.latestVersion,
+                        includeBetaUpdates
+                      );
                     } catch (err) {
                       setAppUpdateErr(
                         err instanceof Error ? err.message : String(err)

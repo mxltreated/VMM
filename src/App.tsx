@@ -9,11 +9,14 @@ import { InstalledModsView } from './components/InstalledModsView';
 import { InstallWithDepsModal } from './components/InstallWithDepsModal';
 import { LogsView } from './components/LogsView';
 import { ModDetailDrawer } from './components/ModDetailDrawer';
+import type { ModUpdateConfirmOptions } from './components/ModUpdateChangelogModal';
 import { MultiplayerView } from './components/MultiplayerView';
 import { OnboardingModal } from './components/OnboardingModal';
 import { ProfilesView } from './components/ProfilesView';
+import { ProfileSnapshotsDrawer } from './components/ProfileSnapshotsDrawer';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
+import { SnapshotRestoreModal } from './components/SnapshotRestoreModal';
 import { applyTheme, getStoredThemeId } from './utils/themes';
 import type {
   AppSettings,
@@ -32,6 +35,8 @@ import type {
   ModpackImportResult,
   NavTab,
   ProfileSettings,
+  SnapshotStorageStats,
+  SnapshotSummary,
 } from './types';
 
 export function App() {
@@ -44,7 +49,10 @@ export function App() {
     onboardingCompleted: true,
     launchArgs: null,
     autoCheckUpdates: false,
+    includeBetaUpdates: false,
     theme: getStoredThemeId(),
+    autoSnapshotsEnabled: true,
+    maxAutoSnapshotsPerProfile: 10,
   });
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [showUpdateChangelog, setShowUpdateChangelog] = useState(false);
@@ -73,6 +81,12 @@ export function App() {
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null);
   const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [snapshotStats, setSnapshotStats] = useState<SnapshotStorageStats | null>(null);
+  const [activeSnapshotsDrawerOpen, setActiveSnapshotsDrawerOpen] = useState(false);
+  const [pendingRestoreSnapshot, setPendingRestoreSnapshot] =
+    useState<SnapshotSummary | null>(null);
+  const [lastUpdateAllSnapshot, setLastUpdateAllSnapshot] =
+    useState<SnapshotSummary | null>(null);
 
   const refreshLocalMods = useCallback(async () => {
     try {
@@ -103,6 +117,15 @@ export function App() {
     }
   }, []);
 
+  const refreshSnapshotStats = useCallback(async () => {
+    try {
+      const res = await api.listProfileSnapshots();
+      setSnapshotStats(res.stats);
+    } catch {
+      // ignore if config dir unavailable
+    }
+  }, []);
+
   useEffect(() => {
     if (settings.theme) {
       applyTheme(settings.theme);
@@ -117,7 +140,12 @@ export function App() {
         if (!s.onboardingCompleted) {
           setShowOnboarding(true);
         }
-        await Promise.all([refreshLocalMods(), refreshProfiles(), refreshConfigs()]);
+        await Promise.all([
+          refreshLocalMods(),
+          refreshProfiles(),
+          refreshConfigs(),
+          refreshSnapshotStats(),
+        ]);
         if (s.autoCheckUpdates) {
           api
             .checkModUpdates()
@@ -125,25 +153,34 @@ export function App() {
             .catch(() => {});
         }
         api
-          .checkAppUpdate()
+          .checkAppUpdate(s.includeBetaUpdates ?? false)
           .then((info) => {
             if (info.updateAvailable) setAppUpdate(info);
           })
           .catch(() => {});
       } catch (err) {
         setBannerError(err instanceof Error ? err.message : String(err));
-        await Promise.all([refreshLocalMods(), refreshProfiles(), refreshConfigs()]);
+        await Promise.all([
+          refreshLocalMods(),
+          refreshProfiles(),
+          refreshConfigs(),
+          refreshSnapshotStats(),
+        ]);
       }
       const status = await api.getGameStatus().catch(() => ({ running: false, pid: null }));
       setGameStatus(status);
     })();
-  }, [refreshLocalMods, refreshProfiles, refreshConfigs]);
+  }, [refreshLocalMods, refreshProfiles, refreshConfigs, refreshSnapshotStats]);
 
   useEffect(() => {
     const interval = setInterval(() => {
       api
         .getGameStatus()
-        .then(setGameStatus)
+        .then((next) =>
+          setGameStatus((prev) =>
+            prev.running === next.running && prev.pid === next.pid ? prev : next
+          )
+        )
         .catch(() => {});
     }, 3000);
     return () => clearInterval(interval);
@@ -164,6 +201,38 @@ export function App() {
   const enabledCount = useMemo(
     () => localMods.filter((m) => m.enabled).length,
     [localMods]
+  );
+
+  const activeProfile = useMemo(
+    () =>
+      profiles.find((p) => p.id === settings.activeProfileId) ??
+      profiles[0] ??
+      null,
+    [profiles, settings.activeProfileId]
+  );
+
+  const handleSnapshotRestoreCompleted = useCallback(async () => {
+    const nextSettings = await api.getSettings();
+    setSettings(nextSettings);
+    setLastUpdateAllSnapshot(null);
+    await Promise.all([
+      refreshLocalMods(),
+      refreshProfiles(),
+      refreshConfigs(),
+      refreshSnapshotStats(),
+    ]);
+  }, [refreshLocalMods, refreshProfiles, refreshConfigs, refreshSnapshotStats]);
+
+  const handleSnapshotCloneCompleted = useCallback(
+    async (res: { restoreResult: unknown }) => {
+      if (res.restoreResult) {
+        const nextSettings = await api.getSettings();
+        setSettings(nextSettings);
+        await Promise.all([refreshLocalMods(), refreshConfigs()]);
+      }
+      await Promise.all([refreshProfiles(), refreshSnapshotStats()]);
+    },
+    [refreshLocalMods, refreshProfiles, refreshConfigs, refreshSnapshotStats]
   );
 
   const handleToggleMod = async (mod: LocalMod) => {
@@ -197,7 +266,32 @@ export function App() {
     }
   };
 
-  const handleUpdateMod = async (mod: LocalMod): Promise<boolean> => {
+  const handleSetProfileModPin = async (
+    profileId: string,
+    modid: string,
+    version: string | null
+  ) => {
+    try {
+      const list = await api.setProfileModPin(profileId, modid, version);
+      setProfiles(list);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleClearProfileModPins = async (profileId: string) => {
+    try {
+      const list = await api.clearProfileModPins(profileId);
+      setProfiles(list);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleUpdateMod = async (
+    mod: LocalMod,
+    options?: ModUpdateConfirmOptions
+  ): Promise<boolean> => {
     if (!mod.latestDownloadUrl || !mod.latestFilename) return false;
     try {
       await api.downloadMod({
@@ -206,7 +300,23 @@ export function App() {
         filename: mod.latestFilename,
         replaceOldFilename: mod.filename,
       });
-      await Promise.all([refreshLocalMods(), refreshProfiles()]);
+      const targetProfileId =
+        activeProfile?.id ?? settings.activeProfileId ?? 'default';
+      if (options?.pinAction === 'repin' && mod.latestVersion && targetProfileId !== 'vanilla') {
+        const list = await api.setProfileModPin(
+          targetProfileId,
+          mod.modid,
+          mod.latestVersion
+        );
+        setProfiles(list);
+        await refreshLocalMods();
+      } else if (options?.pinAction === 'unpin' && targetProfileId !== 'vanilla') {
+        const list = await api.setProfileModPin(targetProfileId, mod.modid, null);
+        setProfiles(list);
+        await refreshLocalMods();
+      } else {
+        await Promise.all([refreshLocalMods(), refreshProfiles()]);
+      }
       return true;
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : String(err));
@@ -215,7 +325,8 @@ export function App() {
   };
 
   const handleUpdateAllMods = async (
-    modsToUpdate: LocalMod[]
+    modsToUpdate: LocalMod[],
+    createSnapshot: boolean
   ): Promise<{ succeededModids: string[]; failedCount: number }> => {
     const items: BatchDownloadItem[] = modsToUpdate
       .filter((m) => m.latestDownloadUrl && m.latestFilename)
@@ -229,11 +340,31 @@ export function App() {
       return { succeededModids: [], failedCount: 0 };
     }
     setBannerError(null);
+    let safetySnapshot: SnapshotSummary | null = null;
+    if (createSnapshot) {
+      try {
+        safetySnapshot = await api.createProfileSnapshot({
+          profileId: settings.activeProfileId ?? 'default',
+          label: `Before Update All (${items.length} mod${items.length === 1 ? '' : 's'})`,
+          trigger: 'auto_update_all',
+        });
+      } catch (err) {
+        setBannerError(
+          `Failed to create pre-update safety snapshot: ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        );
+        return { succeededModids: [], failedCount: items.length };
+      }
+    }
     try {
       const result = await api.downloadModsBatch({ items, enableMods: [] });
       const updatedSettings = await api.getSettings();
       setSettings(updatedSettings);
-      await Promise.all([refreshLocalMods(), refreshProfiles()]);
+      await Promise.all([refreshLocalMods(), refreshProfiles(), refreshSnapshotStats()]);
+      if (safetySnapshot && result.succeeded.length > 0) {
+        setLastUpdateAllSnapshot(safetySnapshot);
+      }
       if (result.failed.length > 0) {
         const msg = result.failed
           .map((f) => `${f.filename || f.modid}: ${f.error}`)
@@ -362,7 +493,7 @@ export function App() {
       setProfiles(list);
       const nextSettings = await api.getSettings();
       setSettings(nextSettings);
-      await refreshLocalMods();
+      await Promise.all([refreshLocalMods(), refreshSnapshotStats()]);
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : String(err));
     }
@@ -498,6 +629,11 @@ export function App() {
               <span className="truncate">
                 VMM v{appUpdate.latestVersion} is available (you are on v{appUpdate.currentVersion}).
               </span>
+              {appUpdate.isPrerelease && (
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-500/15 text-amber-400 border border-amber-500/30 shrink-0">
+                  BETA
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <button
@@ -517,7 +653,10 @@ export function App() {
                   }
                   setInstallingUpdate(true);
                   try {
-                    await api.installAppUpdate(appUpdate.latestVersion);
+                    await api.installAppUpdate(
+                      appUpdate.latestVersion,
+                      settings.includeBetaUpdates ?? false
+                    );
                   } catch (err) {
                     setBannerError(err instanceof Error ? err.message : String(err));
                     setInstallingUpdate(false);
@@ -561,6 +700,24 @@ export function App() {
               loading={loadingMods}
               checkingUpdates={checkingUpdates}
               downloads={downloads}
+              activeProfileId={activeProfile?.id ?? settings.activeProfileId}
+              activeProfileName={activeProfile?.name ?? 'Default'}
+              activeProfileSnapshotCount={
+                snapshotStats?.perProfileCounts[activeProfile?.id ?? 'default'] ?? 0
+              }
+              autoSnapshotsEnabled={settings.autoSnapshotsEnabled ?? true}
+              pinnedModVersions={activeProfile?.settings.pinnedModVersions ?? {}}
+              lastUpdateAllSnapshot={lastUpdateAllSnapshot}
+              onDismissLastUpdateAllSnapshot={() => setLastUpdateAllSnapshot(null)}
+              onOpenActiveSnapshots={() => setActiveSnapshotsDrawerOpen(true)}
+              onRollbackSnapshot={(snap) => setPendingRestoreSnapshot(snap)}
+              onSetModPin={(modid, version) =>
+                handleSetProfileModPin(
+                  activeProfile?.id ?? settings.activeProfileId ?? 'default',
+                  modid,
+                  version
+                )
+              }
               onToggleMod={handleToggleMod}
               onDeleteMod={handleDeleteMod}
               onUpdateMod={handleUpdateMod}
@@ -600,16 +757,28 @@ export function App() {
               profiles={profiles}
               localMods={localMods}
               activeProfileId={settings.activeProfileId}
+              snapshotCounts={snapshotStats?.perProfileCounts ?? {}}
+              gameStatus={gameStatus}
               onSwitchProfile={handleSwitchProfile}
               onCreateProfile={handleCreateProfile}
               onRenameProfile={handleRenameProfile}
               onDeleteProfile={handleDeleteProfile}
               onUpdateProfileSettings={handleUpdateProfileSettings}
               onSnapshotProfileVersions={handleSnapshotProfileVersions}
+              onSetProfileModPin={handleSetProfileModPin}
+              onClearProfileModPins={handleClearProfileModPins}
               onModpackImported={async (res: ModpackImportResult) => {
                 setSettings((s) => ({ ...s, activeProfileId: res.profile.id }));
-                await Promise.all([refreshLocalMods(), refreshProfiles(), refreshConfigs()]);
+                await Promise.all([
+                  refreshLocalMods(),
+                  refreshProfiles(),
+                  refreshConfigs(),
+                  refreshSnapshotStats(),
+                ]);
               }}
+              onSnapshotsChanged={refreshSnapshotStats}
+              onRestoreCompleted={handleSnapshotRestoreCompleted}
+              onCloneCompleted={handleSnapshotCloneCompleted}
               onError={(msg) => setBannerError(msg)}
             />
           )}
@@ -634,7 +803,9 @@ export function App() {
           {activeTab === 'settings' && (
             <SettingsView
               settings={settings}
+              snapshotStats={snapshotStats}
               onSaveSettings={handleSaveSettings}
+              onRefreshSnapshotStats={refreshSnapshotStats}
               onOpenOnboarding={() => setShowOnboarding(true)}
               onResetOnboarding={async () => {
                 await handleSaveSettings({
@@ -658,7 +829,7 @@ export function App() {
         </main>
 
         <footer className="h-7 shrink-0 border-t border-white/[0.04] bg-[#0e1015]/90 px-6 flex items-center justify-between text-[11px] text-zinc-600 select-none">
-          <span>Vintage Mod Manager (VMM) • v1.2.6</span>
+          <span>Vintage Mod Manager (VMM) • v1.3.0-beta.1</span>
           <span>Modpack Sharing &amp; Encrypted P2P Multiplayer</span>
         </footer>
       </div>
@@ -695,7 +866,10 @@ export function App() {
             }
             setInstallingUpdate(true);
             try {
-              await api.installAppUpdate(appUpdate.latestVersion);
+              await api.installAppUpdate(
+                appUpdate.latestVersion,
+                settings.includeBetaUpdates ?? false
+              );
             } catch (err) {
               setBannerError(err instanceof Error ? err.message : String(err));
               setInstallingUpdate(false);
@@ -709,6 +883,28 @@ export function App() {
           settings={settings}
           onComplete={handleCompleteOnboarding}
           onSkip={handleSkipOnboarding}
+        />
+      )}
+
+      {activeSnapshotsDrawerOpen && (
+        <ProfileSnapshotsDrawer
+          profile={activeProfile}
+          gameStatus={gameStatus}
+          onClose={() => setActiveSnapshotsDrawerOpen(false)}
+          onSnapshotsChanged={refreshSnapshotStats}
+          onRestoreCompleted={handleSnapshotRestoreCompleted}
+          onCloneCompleted={handleSnapshotCloneCompleted}
+          onError={(msg) => setBannerError(msg)}
+        />
+      )}
+
+      {pendingRestoreSnapshot && (
+        <SnapshotRestoreModal
+          snapshot={pendingRestoreSnapshot}
+          gameStatus={gameStatus}
+          onClose={() => setPendingRestoreSnapshot(null)}
+          onRestored={handleSnapshotRestoreCompleted}
+          onError={(msg) => setBannerError(msg)}
         />
       )}
     </div>

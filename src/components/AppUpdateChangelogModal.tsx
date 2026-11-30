@@ -24,9 +24,16 @@ export function AppUpdateChangelogModal({
               <FileText className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-sm font-semibold text-zinc-100 truncate">
-                What&apos;s New in VMM v{updateInfo.latestVersion}
-              </h3>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-semibold text-zinc-100 truncate">
+                  What&apos;s New in VMM v{updateInfo.latestVersion}
+                </h3>
+                {updateInfo.isPrerelease && (
+                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-500/15 text-amber-400 border border-amber-500/30 shrink-0">
+                    BETA
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] text-zinc-400">
                 Current version: v{updateInfo.currentVersion}
               </p>

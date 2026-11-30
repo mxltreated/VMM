@@ -5,21 +5,35 @@ import {
   ArrowUpCircle,
   CheckCircle2,
   FolderOpen,
+  History,
   Loader2,
   Package,
+  Pin,
+  PinOff,
   RefreshCw,
+  RotateCcw,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   Trash2,
+  X,
 } from 'lucide-react';
 import { DependencyTooltipBadge } from './DependencyTooltip';
-import { ModUpdateChangelogModal } from './ModUpdateChangelogModal';
+import {
+  ModUpdateChangelogModal,
+  type ModUpdateConfirmOptions,
+} from './ModUpdateChangelogModal';
 import {
   evaluateDependenciesAgainstLocal,
   splitDependenciesMap,
 } from '../utils/dependencies';
 import { scoreSearchFields } from '../utils/search';
-import type { DownloadProgressEvent, LocalMod, ModConfigFile } from '../types';
+import type {
+  DownloadProgressEvent,
+  LocalMod,
+  ModConfigFile,
+  SnapshotSummary,
+} from '../types';
 
 interface InstalledModsViewProps {
   mods: LocalMod[];
@@ -27,11 +41,22 @@ interface InstalledModsViewProps {
   loading: boolean;
   checkingUpdates: boolean;
   downloads: Record<string, DownloadProgressEvent>;
+  activeProfileId: string | null;
+  activeProfileName: string;
+  activeProfileSnapshotCount: number;
+  autoSnapshotsEnabled: boolean;
+  pinnedModVersions: Record<string, string>;
+  lastUpdateAllSnapshot: SnapshotSummary | null;
+  onDismissLastUpdateAllSnapshot: () => void;
+  onOpenActiveSnapshots: () => void;
+  onRollbackSnapshot: (snapshot: SnapshotSummary) => void;
+  onSetModPin: (modid: string, version: string | null) => Promise<void>;
   onToggleMod: (mod: LocalMod) => void;
   onDeleteMod: (mod: LocalMod) => void;
-  onUpdateMod: (mod: LocalMod) => Promise<boolean>;
+  onUpdateMod: (mod: LocalMod, options?: ModUpdateConfirmOptions) => Promise<boolean>;
   onUpdateAllMods: (
-    mods: LocalMod[]
+    mods: LocalMod[],
+    createSnapshot: boolean
   ) => Promise<{ succeededModids: string[]; failedCount: number }>;
   onConfigureMod: (relPath: string) => void;
   onSelectMod: (mod: LocalMod) => void;
@@ -39,7 +64,7 @@ interface InstalledModsViewProps {
   onOpenFolder: () => void;
 }
 
-type FilterMode = 'all' | 'enabled' | 'disabled' | 'updates';
+type FilterMode = 'all' | 'enabled' | 'disabled' | 'updates' | 'pinned';
 
 export function InstalledModsView({
   mods,
@@ -47,6 +72,16 @@ export function InstalledModsView({
   loading,
   checkingUpdates,
   downloads,
+  activeProfileId,
+  activeProfileName,
+  activeProfileSnapshotCount,
+  autoSnapshotsEnabled,
+  pinnedModVersions,
+  lastUpdateAllSnapshot,
+  onDismissLastUpdateAllSnapshot,
+  onOpenActiveSnapshots,
+  onRollbackSnapshot,
+  onSetModPin,
   onToggleMod,
   onDeleteMod,
   onUpdateMod,
@@ -67,6 +102,9 @@ export function InstalledModsView({
   const [updateAllPhase, setUpdateAllPhase] = useState<'idle' | 'updating' | 'updated'>('idle');
   const [updateAllConfirmOpen, setUpdateAllConfirmOpen] = useState(false);
   const [updateAllHoverOpen, setUpdateAllHoverOpen] = useState(false);
+  const [createSnapshotBeforeUpdateAll, setCreateSnapshotBeforeUpdateAll] = useState(
+    autoSnapshotsEnabled
+  );
   const [updateAllCoords, setUpdateAllCoords] = useState<{ top: number; left: number }>({
     top: 0,
     left: 0,
@@ -75,12 +113,37 @@ export function InstalledModsView({
   const updateAllPopoverRef = useRef<HTMLDivElement>(null);
   const updateAllTimerRef = useRef<number | null>(null);
 
+  const pinnedMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const [k, v] of Object.entries(pinnedModVersions ?? {})) {
+      if (k.trim() && v.trim()) {
+        map.set(k.trim().toLowerCase(), v);
+      }
+    }
+    return map;
+  }, [pinnedModVersions]);
+
   const updatableMods = useMemo(
     () =>
       mods.filter(
         (m) => m.updateAvailable && m.latestDownloadUrl && m.latestFilename
       ),
     [mods]
+  );
+
+  const unpinnedUpdatableMods = useMemo(
+    () => updatableMods.filter((m) => !pinnedMap.has(m.modid.toLowerCase())),
+    [updatableMods, pinnedMap]
+  );
+
+  const pinnedUpdatableMods = useMemo(
+    () => updatableMods.filter((m) => pinnedMap.has(m.modid.toLowerCase())),
+    [updatableMods, pinnedMap]
+  );
+
+  const pinnedInstalledCount = useMemo(
+    () => mods.filter((m) => pinnedMap.has(m.modid.toLowerCase())).length,
+    [mods, pinnedMap]
   );
 
   useEffect(() => {
@@ -146,10 +209,10 @@ export function InstalledModsView({
   }, [updateAllConfirmOpen]);
 
   useEffect(() => {
-    if (updatableMods.length === 0) {
+    if (unpinnedUpdatableMods.length === 0) {
       setUpdateAllConfirmOpen(false);
     }
-  }, [updatableMods.length]);
+  }, [unpinnedUpdatableMods.length]);
 
   const markModRecentlyUpdated = useCallback((key: string) => {
     setRecentlyUpdatedModIds((prev) => {
@@ -173,7 +236,10 @@ export function InstalledModsView({
     updatedTimersRef.current.set(key, timerId);
   }, []);
 
-  const handleConfirmUpdate = async (mod: LocalMod): Promise<boolean> => {
+  const handleConfirmUpdate = async (
+    mod: LocalMod,
+    options?: ModUpdateConfirmOptions
+  ): Promise<boolean> => {
     const key = mod.modid.toLowerCase();
     setUpdatingModIds((prev) => {
       const next = new Set(prev);
@@ -181,7 +247,7 @@ export function InstalledModsView({
       return next;
     });
     try {
-      const ok = await onUpdateMod(mod);
+      const ok = await onUpdateMod(mod, options);
       if (ok) {
         markModRecentlyUpdated(key);
       }
@@ -197,7 +263,7 @@ export function InstalledModsView({
   };
 
   const handleRunUpdateAll = async () => {
-    const targets = updatableMods;
+    const targets = unpinnedUpdatableMods;
     if (targets.length === 0 || updateAllPhase === 'updating') return;
     setUpdateAllConfirmOpen(false);
     setUpdateAllHoverOpen(false);
@@ -211,7 +277,10 @@ export function InstalledModsView({
     });
 
     try {
-      const { succeededModids, failedCount } = await onUpdateAllMods(targets);
+      const { succeededModids, failedCount } = await onUpdateAllMods(
+        targets,
+        createSnapshotBeforeUpdateAll
+      );
       for (const id of succeededModids) {
         markModRecentlyUpdated(id.toLowerCase());
       }
@@ -253,28 +322,38 @@ export function InstalledModsView({
 
   const filtered = useMemo(() => {
     const q = search.trim();
-    const isPrioritized = (m: LocalMod) =>
-      m.updateAvailable || recentlyUpdatedModIds.has(m.modid.toLowerCase());
+    const sortTier = (m: LocalMod): number => {
+      const modKey = m.modid.toLowerCase();
+      const isPinned = pinnedMap.has(modKey);
+      const hasUpdate = m.updateAvailable || recentlyUpdatedModIds.has(modKey);
+      if (isPinned && hasUpdate) return 0;
+      if (isPinned) return 1;
+      if (hasUpdate) return 2;
+      return 3;
+    };
     const compareByName = (a: LocalMod, b: LocalMod) =>
       a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 
     const base = mods.filter((m) => {
+      const modKey = m.modid.toLowerCase();
       if (filter === 'enabled' && !m.enabled) return false;
       if (filter === 'disabled' && m.enabled) return false;
-      if (filter === 'updates' && !isPrioritized(m)) {
+      if (
+        filter === 'updates' &&
+        !m.updateAvailable &&
+        !recentlyUpdatedModIds.has(modKey)
+      ) {
+        return false;
+      }
+      if (filter === 'pinned' && !pinnedMap.has(modKey)) {
         return false;
       }
       return true;
     });
     if (!q) {
-      if (filter === 'all') {
-        return [...base].sort(
-          (a, b) =>
-            Number(isPrioritized(b)) - Number(isPrioritized(a)) ||
-            compareByName(a, b)
-        );
-      }
-      return base;
+      return [...base].sort(
+        (a, b) => sortTier(a) - sortTier(b) || compareByName(a, b)
+      );
     }
 
     return base
@@ -291,13 +370,11 @@ export function InstalledModsView({
       .sort(
         (a, b) =>
           b.score - a.score ||
-          (filter === 'all'
-            ? Number(isPrioritized(b.mod)) - Number(isPrioritized(a.mod))
-            : 0) ||
+          sortTier(a.mod) - sortTier(b.mod) ||
           compareByName(a.mod, b.mod)
       )
       .map((entry) => entry.mod);
-  }, [mods, search, filter, recentlyUpdatedModIds]);
+  }, [mods, search, filter, recentlyUpdatedModIds, pinnedMap]);
 
   return (
     <div className="flex flex-col h-full">
@@ -321,6 +398,7 @@ export function InstalledModsView({
                 ['enabled', 'Enabled'],
                 ['disabled', 'Disabled'],
                 ['updates', `Updates${updatesCount ? ` (${updatesCount})` : ''}`],
+                ['pinned', `Pinned${pinnedInstalledCount ? ` (${pinnedInstalledCount})` : ''}`],
               ] as [FilterMode, string][]
             ).map(([key, label]) => (
               <button
@@ -339,7 +417,7 @@ export function InstalledModsView({
         </div>
 
         <div className="flex items-center gap-2">
-          {(updatableMods.length > 0 || updateAllPhase !== 'idle') && (
+          {(unpinnedUpdatableMods.length > 0 || updateAllPhase !== 'idle') ? (
             <button
               ref={updateAllBtnRef}
               type="button"
@@ -347,6 +425,9 @@ export function InstalledModsView({
                 if (updateAllPhase !== 'idle') return;
                 positionUpdateAllOverlay();
                 setUpdateAllHoverOpen(false);
+                if (!updateAllConfirmOpen) {
+                  setCreateSnapshotBeforeUpdateAll(autoSnapshotsEnabled);
+                }
                 setUpdateAllConfirmOpen((prev) => !prev);
               }}
               onMouseEnter={() => {
@@ -383,9 +464,22 @@ export function InstalledModsView({
                   ? 'All Updated'
                   : updateAllPhase === 'updating'
                     ? 'Updating...'
-                    : `Update All (${updatableMods.length})`}
+                    : `Update All (${unpinnedUpdatableMods.length})`}
               </span>
             </button>
+          ) : (
+            pinnedUpdatableMods.length > 0 && (
+              <span
+                title={`All ${pinnedUpdatableMods.length} available update(s) are locked by version pins in ${activeProfileName}`}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.07] text-xs font-medium text-zinc-400 select-none"
+              >
+                <Pin className="w-3.5 h-3.5 text-amber-400" />
+                <span>
+                  {pinnedUpdatableMods.length} update
+                  {pinnedUpdatableMods.length === 1 ? '' : 's'} pinned
+                </span>
+              </span>
+            )
           )}
 
           <button
@@ -400,6 +494,21 @@ export function InstalledModsView({
           </button>
 
           <button
+            type="button"
+            onClick={onOpenActiveSnapshots}
+            title={`Manage snapshots for ${activeProfileName}`}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#161922] hover:bg-white/[0.06] border border-white/[0.07] text-xs font-medium text-zinc-300 transition-colors cursor-pointer"
+          >
+            <History className="w-3.5 h-3.5 text-amber-400" />
+            <span>Snapshots</span>
+            {activeProfileSnapshotCount > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-white/[0.08] text-[10px] text-zinc-200 tabular-nums">
+                {activeProfileSnapshotCount}
+              </span>
+            )}
+          </button>
+
+          <button
             onClick={onOpenFolder}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#161922] hover:bg-white/[0.06] border border-white/[0.07] text-xs font-medium text-zinc-300 transition-colors cursor-pointer"
           >
@@ -408,6 +517,42 @@ export function InstalledModsView({
           </button>
         </div>
       </div>
+
+      {lastUpdateAllSnapshot && (
+        <div className="animate-slide-up mx-6 mt-4 px-4 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-300">
+          <div className="flex items-center gap-2 min-w-0">
+            <ShieldCheck className="w-4 h-4 shrink-0" />
+            <span className="truncate">
+              Safety snapshot <span className="font-semibold">&ldquo;{lastUpdateAllSnapshot.label}&rdquo;</span> saved before Update All.
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onRollbackSnapshot(lastUpdateAllSnapshot)}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 font-semibold cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Rollback</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenActiveSnapshots}
+              className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-zinc-200 font-medium cursor-pointer"
+            >
+              View Snapshots
+            </button>
+            <button
+              type="button"
+              onClick={onDismissLastUpdateAllSnapshot}
+              title="Dismiss"
+              className="p-1 hover:bg-emerald-500/20 rounded cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto p-6">
         {loading ? (
@@ -431,6 +576,10 @@ export function InstalledModsView({
             {filtered.map((mod, idx) => {
               const dl = downloads[mod.modid];
               const modKey = mod.modid.toLowerCase();
+              const pinnedVer = pinnedMap.get(modKey) ?? null;
+              const isPinned = pinnedVer !== null;
+              const isDrifted = isPinned && pinnedVer !== mod.version;
+              const isVanillaProfile = activeProfileId === 'vanilla';
               const isUpdating = updatingModIds.has(modKey) || Boolean(dl && !dl.done);
               const isRecentlyUpdated = recentlyUpdatedModIds.has(modKey);
               const cleanModId = modKey.replace(/[^a-z0-9]/g, '');
@@ -473,13 +622,42 @@ export function InstalledModsView({
                     )}
 
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-medium text-zinc-100 group-hover:text-amber-200 transition-colors truncate">
                           {mod.name}
                         </span>
                         <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-white/[0.05] text-zinc-400">
                           v{mod.version}
                         </span>
+                        {isDrifted ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                            <Pin className="w-2.5 h-2.5" />
+                            <span>Pinned v{pinnedVer}</span>
+                            {!isVanillaProfile && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void onSetModPin(mod.modid, mod.version);
+                                }}
+                                title={`Update pin to installed v${mod.version}`}
+                                className="ml-0.5 px-1 rounded bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 font-semibold cursor-pointer"
+                              >
+                                Re-pin
+                              </button>
+                            )}
+                          </span>
+                        ) : (
+                          isPinned && (
+                            <span
+                              title={`Pinned at v${pinnedVer} in ${activeProfileName}`}
+                              className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-amber-500/12 text-amber-300 border border-amber-500/25"
+                            >
+                              <Pin className="w-2.5 h-2.5" />
+                              <span>Pinned</span>
+                            </span>
+                          )
+                        )}
                         <DependencyTooltipBadge
                           evaluated={evaluatedDeps}
                           variant="local"
@@ -498,8 +676,16 @@ export function InstalledModsView({
                                 setPendingUpdateMod(mod);
                               }}
                               disabled={isUpdating}
-                              title="View changelog and update"
-                              className="flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition-colors cursor-pointer disabled:opacity-70"
+                              title={
+                                isPinned
+                                  ? `Pinned at v${pinnedVer} — click to review changelog and manually override`
+                                  : 'View changelog and update'
+                              }
+                              className={
+                                isPinned
+                                  ? 'flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-white/[0.04] hover:bg-white/[0.08] text-zinc-400 hover:text-zinc-200 border border-white/[0.08] transition-colors cursor-pointer disabled:opacity-70'
+                                  : 'flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition-colors cursor-pointer disabled:opacity-70'
+                              }
                             >
                               {isUpdating ? (
                                 <Loader2 className="w-3 h-3 animate-spin" />
@@ -509,7 +695,9 @@ export function InstalledModsView({
                               <span>
                                 {isUpdating
                                   ? 'Updating...'
-                                  : `Update to v${mod.latestVersion}`}
+                                  : isPinned
+                                    ? `v${mod.latestVersion} available (Pinned)`
+                                    : `Update to v${mod.latestVersion}`}
                               </span>
                             </button>
                           )
@@ -527,9 +715,35 @@ export function InstalledModsView({
                   </div>
 
                   <div
-                    className="flex items-center gap-3 shrink-0"
+                    className="flex items-center gap-2.5 shrink-0"
                     onClick={(e) => e.stopPropagation()}
                   >
+                    <button
+                      type="button"
+                      disabled={isVanillaProfile}
+                      onClick={() =>
+                        void onSetModPin(mod.modid, isPinned ? null : mod.version)
+                      }
+                      title={
+                        isVanillaProfile
+                          ? 'Switch to a modded profile to pin mod versions'
+                          : isPinned
+                            ? `Unpin from v${pinnedVer}`
+                            : `Pin at v${mod.version} (protects from Update All)`
+                      }
+                      className={`p-1.5 rounded-lg transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                        isPinned
+                          ? 'text-amber-400 bg-amber-500/12 hover:bg-amber-500/20'
+                          : 'text-zinc-500 hover:text-amber-300 hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      {isPinned ? (
+                        <PinOff className="w-3.5 h-3.5" />
+                      ) : (
+                        <Pin className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+
                     {matchedConfig && (
                       <button
                         onClick={() => onConfigureMod(matchedConfig.relPath)}
@@ -579,6 +793,10 @@ export function InstalledModsView({
       {pendingUpdateMod && (
         <ModUpdateChangelogModal
           mod={pendingUpdateMod}
+          pinnedVersion={
+            pinnedMap.get(pendingUpdateMod.modid.toLowerCase()) ?? null
+          }
+          activeProfileName={activeProfileName}
           onClose={() => setPendingUpdateMod(null)}
           onConfirmUpdate={handleConfirmUpdate}
         />
@@ -586,7 +804,7 @@ export function InstalledModsView({
 
       {(updateAllHoverOpen || updateAllConfirmOpen) &&
         updateAllPhase === 'idle' &&
-        updatableMods.length > 0 &&
+        unpinnedUpdatableMods.length > 0 &&
         createPortal(
           updateAllConfirmOpen ? (
             <div
@@ -603,14 +821,42 @@ export function InstalledModsView({
             >
               <div className="flex items-center gap-2 font-semibold text-zinc-100">
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-                <span>Update all {updatableMods.length} mods?</span>
+                <span>Update all {unpinnedUpdatableMods.length} mods?</span>
               </div>
+
+              {pinnedUpdatableMods.length > 0 && (
+                <div className="p-2 rounded-lg bg-white/[0.04] border border-white/[0.07] flex items-center gap-2 text-[11px] text-zinc-300">
+                  <Pin className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>
+                    Skipping {pinnedUpdatableMods.length} pinned mod
+                    {pinnedUpdatableMods.length === 1 ? '' : 's'} locked in{' '}
+                    {activeProfileName}.
+                  </span>
+                </div>
+              )}
 
               <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/25 text-zinc-300 leading-relaxed">
                 Updating many mods at once can introduce version mismatches, dependency
                 conflicts, or break your modpack and saves. Make sure you know what
                 you&apos;re doing before continuing.
               </div>
+
+              <label className="flex items-start gap-2 p-2 rounded-lg bg-white/[0.03] border border-white/[0.06] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={createSnapshotBeforeUpdateAll}
+                  onChange={(e) => setCreateSnapshotBeforeUpdateAll(e.target.checked)}
+                  className="accent-amber-500 mt-0.5"
+                />
+                <div className="leading-snug">
+                  <div className="font-medium text-zinc-200">
+                    Create safety snapshot before updating
+                  </div>
+                  <div className="text-[11px] text-zinc-500">
+                    Lets you roll back immediately if anything breaks.
+                  </div>
+                </div>
+              </label>
 
               <div className="flex items-center justify-end gap-2">
                 <button
@@ -649,6 +895,13 @@ export function InstalledModsView({
                 Updating many mods at once can break your modpack or cause
                 incompatibilities. Click to confirm you know what you&apos;re doing.
               </p>
+              {pinnedUpdatableMods.length > 0 && (
+                <p className="text-[11px] text-zinc-400">
+                  Skipping {pinnedUpdatableMods.length} pinned mod
+                  {pinnedUpdatableMods.length === 1 ? '' : 's'} locked in{' '}
+                  {activeProfileName}.
+                </p>
+              )}
             </div>
           ),
           document.body

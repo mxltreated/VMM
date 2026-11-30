@@ -1,17 +1,33 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpCircle, CheckCircle2, FileText, Loader2, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowUpCircle,
+  CheckCircle2,
+  FileText,
+  Loader2,
+  Pin,
+  X,
+} from 'lucide-react';
 import { api } from '../api/tauri';
 import { htmlToPlainText } from '../utils/sanitize';
 import type { LocalMod, ModDbRelease } from '../types';
 
+export interface ModUpdateConfirmOptions {
+  pinAction?: 'repin' | 'unpin';
+}
+
 interface ModUpdateChangelogModalProps {
   mod: LocalMod;
+  pinnedVersion?: string | null;
+  activeProfileName?: string;
   onClose: () => void;
-  onConfirmUpdate: (mod: LocalMod) => Promise<boolean>;
+  onConfirmUpdate: (mod: LocalMod, options?: ModUpdateConfirmOptions) => Promise<boolean>;
 }
 
 export function ModUpdateChangelogModal({
   mod,
+  pinnedVersion = null,
+  activeProfileName,
   onClose,
   onConfirmUpdate,
 }: ModUpdateChangelogModalProps) {
@@ -19,7 +35,12 @@ export function ModUpdateChangelogModal({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [updatePhase, setUpdatePhase] = useState<'idle' | 'updating' | 'updated'>('idle');
+  const [repinAfterUpdate, setRepinAfterUpdate] = useState(true);
   const closeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setRepinAfterUpdate(true);
+  }, [mod.modid]);
 
   useEffect(() => {
     return () => {
@@ -67,11 +88,16 @@ export function ModUpdateChangelogModal({
     onClose();
   };
 
+  const isPinned = Boolean(pinnedVersion);
+
   const handleConfirm = async () => {
     if (updatePhase !== 'idle') return;
     setUpdatePhase('updating');
     try {
-      const ok = await onConfirmUpdate(mod);
+      const ok = await onConfirmUpdate(
+        mod,
+        isPinned ? { pinAction: repinAfterUpdate ? 'repin' : 'unpin' } : undefined
+      );
       if (!ok) {
         setUpdatePhase('idle');
         onClose();
@@ -113,6 +139,36 @@ export function ModUpdateChangelogModal({
         </div>
 
         <div className="p-5 overflow-y-auto space-y-3 text-xs">
+          {isPinned && (
+            <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2.5 text-amber-200">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <Pin className="w-3 h-3 text-amber-400" />
+                    <span>
+                      Pinned at v{pinnedVersion} in {activeProfileName ?? 'active profile'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] opacity-90 mt-0.5">
+                    This mod is protected from Update All. Updating manually will override your pinned version.
+                  </p>
+                </div>
+              </div>
+              <label className="flex items-center gap-2 text-[11px] text-zinc-200 cursor-pointer select-none pl-6">
+                <input
+                  type="checkbox"
+                  checked={repinAfterUpdate}
+                  onChange={(e) => setRepinAfterUpdate(e.target.checked)}
+                  className="accent-amber-500"
+                />
+                <span>
+                  Re-pin to v{mod.latestVersion ?? 'latest'} after updating (uncheck to unpin)
+                </span>
+              </label>
+            </div>
+          )}
+
           {loading ? (
             <div className="py-10 flex items-center justify-center gap-2 text-zinc-400">
               <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
@@ -179,7 +235,11 @@ export function ModUpdateChangelogModal({
                 ? 'Updated'
                 : updatePhase === 'updating'
                   ? 'Updating...'
-                  : `Update to v${mod.latestVersion ?? ''}`}
+                  : isPinned
+                    ? repinAfterUpdate
+                      ? `Update & Re-pin to v${mod.latestVersion ?? ''}`
+                      : `Unpin & Update to v${mod.latestVersion ?? ''}`
+                    : `Update to v${mod.latestVersion ?? ''}`}
             </span>
           </button>
         </div>

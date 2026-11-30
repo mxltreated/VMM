@@ -122,7 +122,7 @@ jobs:
           releaseName: 'Vintage Mod Manager v__VERSION__'
           releaseBody: ${{ steps.release_notes.outputs.body }}
           releaseDraft: false
-          prerelease: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
 
       - name: Upload standalone zip for in-app updates
         shell: pwsh

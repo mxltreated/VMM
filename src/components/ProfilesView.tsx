@@ -3,6 +3,7 @@ import {
   Check,
   Copy,
   Download,
+  History,
   Layers,
   Pencil,
   Plus,
@@ -14,17 +15,23 @@ import {
 import { api } from '../api/tauri';
 import { ExportModpackModal, ImportModpackModal } from './ModpackModals';
 import { ProfileSettingsDrawer } from './ProfileSettingsDrawer';
+import { ProfileSnapshotsDrawer } from './ProfileSnapshotsDrawer';
 import type {
+  GameStatus,
   LocalMod,
   ModProfile,
   ModpackImportResult,
   ProfileSettings,
+  SnapshotCloneResult,
+  SnapshotRestoreResult,
 } from '../types';
 
 interface ProfilesViewProps {
   profiles: ModProfile[];
   localMods: LocalMod[];
   activeProfileId: string | null;
+  snapshotCounts: Record<string, number>;
+  gameStatus: GameStatus;
   onSwitchProfile: (profileId: string) => void;
   onCreateProfile: (name: string, cloneCurrent: boolean) => Promise<void>;
   onRenameProfile: (profileId: string, newName: string) => Promise<void>;
@@ -34,7 +41,16 @@ interface ProfilesViewProps {
     settings: ProfileSettings
   ) => Promise<void>;
   onSnapshotProfileVersions: (profileId: string) => Promise<void>;
+  onSetProfileModPin: (
+    profileId: string,
+    modid: string,
+    version: string | null
+  ) => Promise<void>;
+  onClearProfileModPins: (profileId: string) => Promise<void>;
   onModpackImported: (result: ModpackImportResult) => Promise<void>;
+  onSnapshotsChanged: () => Promise<void>;
+  onRestoreCompleted: (result: SnapshotRestoreResult) => Promise<void>;
+  onCloneCompleted: (result: SnapshotCloneResult) => Promise<void>;
   onError: (msg: string) => void;
 }
 
@@ -42,13 +58,20 @@ export function ProfilesView({
   profiles,
   localMods,
   activeProfileId,
+  snapshotCounts,
+  gameStatus,
   onSwitchProfile,
   onCreateProfile,
   onRenameProfile,
   onDeleteProfile,
   onUpdateProfileSettings,
   onSnapshotProfileVersions,
+  onSetProfileModPin,
+  onClearProfileModPins,
   onModpackImported,
+  onSnapshotsChanged,
+  onRestoreCompleted,
+  onCloneCompleted,
   onError,
 }: ProfilesViewProps) {
   const [newName, setNewName] = useState('');
@@ -57,6 +80,7 @@ export function ProfilesView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [configuringId, setConfiguringId] = useState<string | null>(null);
+  const [snapshotsProfileId, setSnapshotsProfileId] = useState<string | null>(null);
   const [sharingProfile, setSharingProfile] = useState<ModProfile | null>(null);
   const [showImport, setShowImport] = useState(false);
   const [syncingId, setSyncingId] = useState<string | null>(null);
@@ -82,6 +106,8 @@ export function ProfilesView({
 
   const configuringProfile =
     profiles.find((p) => p.id === configuringId) ?? null;
+  const snapshotsProfile =
+    profiles.find((p) => p.id === snapshotsProfileId) ?? null;
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -152,6 +178,7 @@ export function ProfilesView({
         {profiles.map((profile) => {
           const isActive = profile.id === activeProfileId;
           const isEditing = editingId === profile.id;
+          const snapCount = snapshotCounts[profile.id] ?? 0;
 
           return (
             <div
@@ -226,6 +253,13 @@ export function ProfilesView({
                     </button>
                   )}
                   <button
+                    onClick={() => setSnapshotsProfileId(profile.id)}
+                    title="Snapshots & Safe Rollback"
+                    className="p-1.5 rounded-lg text-zinc-400 hover:text-amber-300 hover:bg-amber-500/10 cursor-pointer"
+                  >
+                    <History className="w-3.5 h-3.5" />
+                  </button>
+                  <button
                     onClick={() => setSharingProfile(profile)}
                     title="Share / Export Modpack"
                     className="p-1.5 rounded-lg text-zinc-400 hover:text-amber-300 hover:bg-amber-500/10 cursor-pointer"
@@ -265,6 +299,7 @@ export function ProfilesView({
 
               {(profile.settings.gameVersion ||
                 profile.settings.maxRamMb ||
+                snapCount > 0 ||
                 Object.keys(profile.settings.pinnedModVersions ?? {}).length > 0) && (
                 <div className="flex flex-wrap items-center gap-1.5">
                   {profile.settings.gameVersion && (
@@ -276,6 +311,15 @@ export function ProfilesView({
                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/[0.05] text-zinc-300 font-mono">
                       {Math.round(profile.settings.maxRamMb / 1024)} GB RAM
                     </span>
+                  )}
+                  {snapCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSnapshotsProfileId(profile.id)}
+                      className="text-[10px] px-1.5 py-0.5 rounded bg-white/[0.05] hover:bg-white/[0.09] text-zinc-300 cursor-pointer"
+                    >
+                      {snapCount} snapshot{snapCount === 1 ? '' : 's'}
+                    </button>
                   )}
                   {Object.keys(profile.settings.pinnedModVersions ?? {}).length > 0 && (
                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/12 text-amber-300">
@@ -311,6 +355,18 @@ export function ProfilesView({
         onClose={() => setConfiguringId(null)}
         onSave={onUpdateProfileSettings}
         onSnapshotVersions={onSnapshotProfileVersions}
+        onSetModPin={onSetProfileModPin}
+        onClearModPins={onClearProfileModPins}
+      />
+
+      <ProfileSnapshotsDrawer
+        profile={snapshotsProfile}
+        gameStatus={gameStatus}
+        onClose={() => setSnapshotsProfileId(null)}
+        onSnapshotsChanged={onSnapshotsChanged}
+        onRestoreCompleted={onRestoreCompleted}
+        onCloneCompleted={onCloneCompleted}
+        onError={onError}
       />
 
       {sharingProfile && (

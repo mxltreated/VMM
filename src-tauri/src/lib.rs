@@ -48,6 +48,8 @@ pub fn run() {
             commands::switch_profile,
             commands::update_profile_settings,
             commands::snapshot_profile_versions,
+            commands::set_profile_mod_pin,
+            commands::clear_profile_mod_pins,
             commands::search_moddb,
             commands::get_moddb_detail,
             commands::get_moddb_filters,
@@ -88,6 +90,17 @@ pub fn run() {
             commands::check_app_update,
             commands::open_external_url,
             commands::install_app_update,
+            commands::list_profile_snapshots,
+            commands::create_profile_snapshot,
+            commands::update_profile_snapshot_metadata,
+            commands::delete_profile_snapshot,
+            commands::prune_profile_auto_snapshots,
+            commands::preview_snapshot_restore,
+            commands::restore_profile_snapshot,
+            commands::clone_snapshot_to_profile,
+            commands::generate_snapshot_modpack_code,
+            commands::export_snapshot_modpack_file,
+            commands::open_snapshots_folder,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

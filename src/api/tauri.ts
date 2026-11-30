@@ -29,6 +29,12 @@ import type {
   ServerConfigSummary,
   ServerLogEvent,
   ServerStatus,
+  SnapshotCloneResult,
+  SnapshotListResponse,
+  SnapshotRestorePreview,
+  SnapshotRestoreResult,
+  SnapshotStorageStats,
+  SnapshotSummary,
 } from '../types';
 
 export const api = {
@@ -60,6 +66,10 @@ export const api = {
     }),
   snapshotProfileVersions: (profileId: string) =>
     invoke<ModProfile[]>('snapshot_profile_versions', { profileId }),
+  setProfileModPin: (profileId: string, modid: string, version: string | null) =>
+    invoke<ModProfile[]>('set_profile_mod_pin', { profileId, modid, version }),
+  clearProfileModPins: (profileId: string) =>
+    invoke<ModProfile[]>('clear_profile_mod_pins', { profileId }),
 
   searchModDb: (params: {
     text?: string;
@@ -219,11 +229,101 @@ export const api = {
     listen<ServerLogEvent>('server-log', (event) => cb(event.payload)),
 
   // Remote GitHub App Updates
-  checkAppUpdate: () => invoke<AppUpdateInfo>('check_app_update'),
+  checkAppUpdate: (includeBeta?: boolean) =>
+    invoke<AppUpdateInfo>('check_app_update', {
+      includeBeta: includeBeta ?? false,
+    }),
   openExternalUrl: (url: string) =>
     invoke<void>('open_external_url', { url }),
-  installAppUpdate: (expectedVersion?: string | null) =>
+  installAppUpdate: (expectedVersion?: string | null, includeBeta?: boolean) =>
     invoke<void>('install_app_update', {
       expectedVersion: expectedVersion ?? null,
+      includeBeta: includeBeta ?? false,
     }),
+
+  // Profile Snapshots & Rollback
+  listProfileSnapshots: (profileId?: string | null) =>
+    invoke<SnapshotListResponse>('list_profile_snapshots', {
+      profileId: profileId ?? null,
+    }),
+  createProfileSnapshot: (params: {
+    profileId: string;
+    label?: string | null;
+    note?: string | null;
+    trigger?: string | null;
+  }) =>
+    invoke<SnapshotSummary>('create_profile_snapshot', {
+      profileId: params.profileId,
+      label: params.label ?? null,
+      note: params.note ?? null,
+      trigger: params.trigger ?? null,
+    }),
+  updateProfileSnapshotMetadata: (params: {
+    snapshotId: string;
+    label: string;
+    note?: string | null;
+  }) =>
+    invoke<SnapshotSummary>('update_profile_snapshot_metadata', {
+      snapshotId: params.snapshotId,
+      label: params.label,
+      note: params.note ?? null,
+    }),
+  deleteProfileSnapshot: (snapshotId: string) =>
+    invoke<SnapshotStorageStats>('delete_profile_snapshot', { snapshotId }),
+  pruneProfileAutoSnapshots: (params: {
+    profileId?: string | null;
+    keepPerProfile: number;
+  }) =>
+    invoke<SnapshotStorageStats>('prune_profile_auto_snapshots', {
+      profileId: params.profileId ?? null,
+      keepPerProfile: params.keepPerProfile,
+    }),
+  previewSnapshotRestore: (snapshotId: string) =>
+    invoke<SnapshotRestorePreview>('preview_snapshot_restore', { snapshotId }),
+  restoreProfileSnapshot: (snapshotId: string, restoreConfigs: boolean) =>
+    invoke<SnapshotRestoreResult>('restore_profile_snapshot', {
+      snapshotId,
+      restoreConfigs,
+    }),
+  cloneSnapshotToProfile: (params: {
+    snapshotId: string;
+    newName: string;
+    restoreNow: boolean;
+    restoreConfigs: boolean;
+  }) =>
+    invoke<SnapshotCloneResult>('clone_snapshot_to_profile', {
+      snapshotId: params.snapshotId,
+      newName: params.newName,
+      restoreNow: params.restoreNow,
+      restoreConfigs: params.restoreConfigs,
+    }),
+  generateSnapshotModpackCode: (params: {
+    snapshotId: string;
+    packName?: string | null;
+    author?: string | null;
+    description?: string | null;
+  }) =>
+    invoke<string>('generate_snapshot_modpack_code', {
+      snapshotId: params.snapshotId,
+      packName: params.packName ?? null,
+      author: params.author ?? null,
+      description: params.description ?? null,
+    }),
+  exportSnapshotModpackFile: (params: {
+    snapshotId: string;
+    destPath: string;
+    packName?: string | null;
+    author?: string | null;
+    description?: string | null;
+    includeConfigs: boolean;
+  }) =>
+    invoke<ModpackManifest>('export_snapshot_modpack_file', {
+      snapshotId: params.snapshotId,
+      destPath: params.destPath,
+      packName: params.packName ?? null,
+      author: params.author ?? null,
+      description: params.description ?? null,
+      includeConfigs: params.includeConfigs,
+    }),
+  openSnapshotsFolder: () => invoke<void>('open_snapshots_folder'),
 };

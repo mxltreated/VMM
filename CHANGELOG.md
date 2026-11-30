@@ -2,6 +2,12 @@
 
 All notable changes to Vintage Mod Manager (VMM) will be documented in this file.
 
+## [1.3.0-beta.1] - 2026-11-30
+
+### Added
+- **Opt-In Beta Release Channel**: Added an **Opt in to Beta Releases** toggle in Settings (`VMM Updates`) so users can opt into GitHub Prerelease builds with SemVer-ordered update checks, `BETA` badges across the update banner, Settings card, and changelog modal, and one-click `Update & Restart` support.
+- **Profile Snapshots & Rollback**: Added offline deduplicated profile snapshots (manual and automatic before Update All, Modpack Import/Sync, and Rollback) with retention settings, preview/restore modal, and snapshot cloning/export.
+
 ## [1.2.6] - 2026-11-30
 
 ### Fixed

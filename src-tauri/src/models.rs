@@ -1,7 +1,15 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+fn default_true() -> bool {
+    true
+}
+
+fn default_max_auto_snapshots() -> u32 {
+    10
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub game_exe_path: Option<String>,
@@ -15,9 +23,34 @@ pub struct AppSettings {
     #[serde(default)]
     pub auto_check_updates: bool,
     #[serde(default)]
+    pub include_beta_updates: bool,
+    #[serde(default)]
     pub github_repo: Option<String>,
     #[serde(default)]
     pub theme: Option<String>,
+    #[serde(default = "default_true")]
+    pub auto_snapshots_enabled: bool,
+    #[serde(default = "default_max_auto_snapshots")]
+    pub max_auto_snapshots_per_profile: u32,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            game_exe_path: None,
+            data_path: None,
+            active_profile_id: None,
+            preferred_game_version: None,
+            onboarding_completed: false,
+            launch_args: None,
+            auto_check_updates: false,
+            include_beta_updates: false,
+            github_repo: None,
+            theme: None,
+            auto_snapshots_enabled: true,
+            max_auto_snapshots_per_profile: 10,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -334,6 +367,8 @@ pub struct AppUpdateInfo {
     pub current_version: String,
     pub latest_version: String,
     pub update_available: bool,
+    #[serde(default)]
+    pub is_prerelease: bool,
     pub release_notes: Option<String>,
     pub html_url: String,
     pub download_url: Option<String>,
@@ -464,4 +499,138 @@ pub struct CrashAnalysisReport {
     pub analyzed_files: Vec<String>,
     pub suspects: Vec<CrashSuspect>,
     pub recommendations: Vec<String>,
+}
+
+// --- Profile Snapshot & Rollback Models ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotModEntry {
+    pub modid: String,
+    pub name: String,
+    pub version: String,
+    pub filename: String,
+    pub side: String,
+    pub sha256: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotConfigEntry {
+    pub rel_path: String,
+    pub sha256: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileSnapshot {
+    pub format_version: u32,
+    pub id: String,
+    pub profile_id: String,
+    pub profile_name: String,
+    pub label: String,
+    #[serde(default)]
+    pub note: Option<String>,
+    pub trigger: String,
+    pub created_at_unix: u64,
+    #[serde(default)]
+    pub game_version: Option<String>,
+    #[serde(default)]
+    pub profile_settings: ProfileSettings,
+    #[serde(default)]
+    pub enabled_modids: Vec<String>,
+    #[serde(default)]
+    pub mods: Vec<SnapshotModEntry>,
+    #[serde(default)]
+    pub configs: Vec<SnapshotConfigEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotSummary {
+    pub id: String,
+    pub profile_id: String,
+    pub profile_name: String,
+    pub label: String,
+    pub note: Option<String>,
+    pub trigger: String,
+    pub created_at_unix: u64,
+    pub game_version: Option<String>,
+    pub mod_count: usize,
+    pub config_count: usize,
+    pub total_mod_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotStorageStats {
+    pub total_snapshots: usize,
+    pub manual_snapshots: usize,
+    pub auto_snapshots: usize,
+    pub total_blobs: usize,
+    pub total_disk_bytes: u64,
+    pub per_profile_counts: HashMap<String, usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotListResponse {
+    pub snapshots: Vec<SnapshotSummary>,
+    pub stats: SnapshotStorageStats,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotModSimple {
+    pub modid: String,
+    pub name: String,
+    pub version: String,
+    pub filename: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotModVersionChange {
+    pub modid: String,
+    pub name: String,
+    pub current_version: String,
+    pub snapshot_version: String,
+    pub current_filename: String,
+    pub snapshot_filename: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotRestorePreview {
+    pub snapshot: SnapshotSummary,
+    pub target_profile_id: String,
+    pub target_profile_name: String,
+    pub will_switch_profile: bool,
+    pub mods_to_restore: Vec<SnapshotModSimple>,
+    pub mods_to_change_version: Vec<SnapshotModVersionChange>,
+    pub mods_to_enable: Vec<SnapshotModSimple>,
+    pub mods_to_disable: Vec<SnapshotModSimple>,
+    pub configs_changed: Vec<String>,
+    pub configs_unchanged_count: usize,
+    pub missing_blobs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotRestoreResult {
+    pub restored_profile: ModProfile,
+    pub safety_snapshot: Option<SnapshotSummary>,
+    pub restored_mods_count: usize,
+    pub disabled_extra_mods_count: usize,
+    pub restored_configs_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotCloneResult {
+    pub profile: ModProfile,
+    pub cloned_snapshot: SnapshotSummary,
+    pub restore_result: Option<SnapshotRestoreResult>,
 }

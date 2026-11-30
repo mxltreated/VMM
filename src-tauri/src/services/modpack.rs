@@ -68,7 +68,12 @@ pub fn build_manifest_from_profile(
     let mut mods = Vec::new();
     for modid in &profile.enabled_modids {
         let lower = modid.to_lowercase();
-        let pinned_ver = profile.settings.pinned_mod_versions.get(&lower).cloned();
+        let pinned_ver = profile
+            .settings
+            .pinned_mod_versions
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(&lower))
+            .map(|(_, v)| v.clone());
         if let Some(local) = local_by_id.get(&lower) {
             mods.push(ModpackModEntry {
                 modid: local.modid.clone(),

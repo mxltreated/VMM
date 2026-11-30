@@ -630,8 +630,14 @@
 }
 
 :root[data-theme="seraph-light"] .text-rose-300,
+:root[data-theme="seraph-light"] .text-rose-400,
 :root[data-theme="seraph-light"] .text-rose-200 {
   color: #be123c !important;
+}
+
+:root[data-theme="seraph-light"] .text-sky-300,
+:root[data-theme="seraph-light"] .text-sky-400 {
+  color: #0369a1 !important;
 }
 
 :root[data-theme="seraph-light"] .text-emerald-200,

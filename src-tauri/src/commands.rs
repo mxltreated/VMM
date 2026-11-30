@@ -4,7 +4,8 @@ use crate::models::{
     GameLogFile, GameStatus, LocalMod, ModConfigFile, ModDbDetail, ModDbFilters, ModDbRelease,
     ModDbSummary, ModDependenciesSummary, ModInstallPlan, ModProfile, ModpackImportPreview,
     ModpackImportResult, ModpackManifest, P2pStatus, ProfileSettings, ServerConfigSummary,
-    ServerLogEvent, ServerStatus,
+    ServerLogEvent, ServerStatus, SnapshotCloneResult, SnapshotListResponse,
+    SnapshotRestorePreview, SnapshotRestoreResult, SnapshotStorageStats, SnapshotSummary,
 };
 use crate::services::dependencies::{
     inspect_mod_dependencies_batch as svc_inspect_mod_dependencies_batch,
@@ -34,10 +35,11 @@ use crate::services::modpack::{
 use crate::services::multiplayer::join_server as svc_join_server;
 use crate::services::p2p::P2pManager;
 use crate::services::profiles::{
-    create_profile as svc_create_profile, delete_profile as svc_delete_profile, load_profiles,
-    rename_profile as svc_rename_profile, snapshot_profile_versions as svc_snapshot_profile_versions,
-    switch_profile as svc_switch_profile, sync_mod_in_active_profile,
-    update_profile_settings as svc_update_profile_settings,
+    clear_profile_mod_pins as svc_clear_profile_mod_pins, create_profile as svc_create_profile,
+    delete_profile as svc_delete_profile, load_profiles, rename_profile as svc_rename_profile,
+    set_profile_mod_pin as svc_set_profile_mod_pin,
+    snapshot_profile_versions as svc_snapshot_profile_versions, switch_profile as svc_switch_profile,
+    sync_mod_in_active_profile, update_profile_settings as svc_update_profile_settings,
 };
 use crate::services::security::validate_external_http_url;
 use crate::services::server::{
@@ -47,6 +49,16 @@ use crate::services::server::{
 use crate::services::settings::{
     check_github_app_update, detect_vintage_story_paths, download_and_launch_installer,
     load_settings, save_settings, OFFICIAL_GITHUB_REPO,
+};
+use crate::services::snapshots::{
+    build_manifest_from_snapshot, clone_snapshot_to_profile as svc_clone_snapshot_to_profile,
+    create_snapshot as svc_create_snapshot, delete_snapshot as svc_delete_snapshot,
+    delete_snapshots_for_profile as svc_delete_snapshots_for_profile,
+    export_snapshot_modpack_file as svc_export_snapshot_modpack_file,
+    list_snapshots as svc_list_snapshots, preview_restore as svc_preview_restore,
+    prune_auto_snapshots as svc_prune_auto_snapshots,
+    restore_snapshot as svc_restore_snapshot, snapshots_root,
+    update_snapshot_metadata as svc_update_snapshot_metadata,
 };
 use futures_util::stream::{self, StreamExt};
 use std::collections::HashMap;
@@ -209,6 +221,7 @@ pub fn delete_profile(app: AppHandle, profile_id: String) -> Result<Vec<ModProfi
     let mut settings = load_settings(&cfg)?;
     let dp = settings.data_path.as_deref().map(PathBuf::from);
     let profiles = svc_delete_profile(&cfg, dp.as_deref(), &profile_id)?;
+    let _ = svc_delete_snapshots_for_profile(&cfg, &profile_id);
     if settings.active_profile_id.as_deref() == Some(&profile_id) {
         settings.active_profile_id = Some("default".to_string());
         save_settings(&cfg, &settings)?;
@@ -249,6 +262,30 @@ pub fn snapshot_profile_versions(
     let cfg = config_dir(&app)?;
     let (_, dp) = require_data_path(&cfg)?;
     svc_snapshot_profile_versions(&cfg, &dp, &profile_id)
+}
+
+#[tauri::command]
+pub fn set_profile_mod_pin(
+    app: AppHandle,
+    profile_id: String,
+    modid: String,
+    version: Option<String>,
+) -> Result<Vec<ModProfile>, String> {
+    let cfg = config_dir(&app)?;
+    let settings = load_settings(&cfg)?;
+    let dp = settings.data_path.as_deref().map(PathBuf::from);
+    svc_set_profile_mod_pin(&cfg, dp.as_deref(), &profile_id, &modid, version)
+}
+
+#[tauri::command]
+pub fn clear_profile_mod_pins(
+    app: AppHandle,
+    profile_id: String,
+) -> Result<Vec<ModProfile>, String> {
+    let cfg = config_dir(&app)?;
+    let settings = load_settings(&cfg)?;
+    let dp = settings.data_path.as_deref().map(PathBuf::from);
+    svc_clear_profile_mod_pins(&cfg, dp.as_deref(), &profile_id)
 }
 
 #[tauri::command]
@@ -662,6 +699,18 @@ pub async fn apply_modpack_import(
 ) -> Result<ModpackImportResult, String> {
     let cfg = config_dir(&app)?;
     let (mut settings, dp) = require_data_path(&cfg)?;
+    if settings.auto_snapshots_enabled {
+        let active_pid = settings.active_profile_id.as_deref().unwrap_or("default");
+        let _ = svc_create_snapshot(
+            &cfg,
+            &dp,
+            active_pid,
+            Some("Before Modpack Import".to_string()),
+            None,
+            "auto_modpack_import",
+            settings.max_auto_snapshots_per_profile,
+        );
+    }
     let res = svc_apply_modpack_import(
         &app,
         &cfg,
@@ -844,8 +893,8 @@ pub fn send_server_command(state: State<'_, AppState>, command: String) -> Resul
 }
 
 #[tauri::command]
-pub async fn check_app_update() -> Result<AppUpdateInfo, String> {
-    check_github_app_update(OFFICIAL_GITHUB_REPO).await
+pub async fn check_app_update(include_beta: Option<bool>) -> Result<AppUpdateInfo, String> {
+    check_github_app_update(OFFICIAL_GITHUB_REPO, include_beta.unwrap_or(false)).await
 }
 
 #[tauri::command]
@@ -860,13 +909,202 @@ pub fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
 pub async fn install_app_update(
     app: AppHandle,
     expected_version: Option<String>,
+    include_beta: Option<bool>,
 ) -> Result<(), String> {
     let staging_root = app
         .path()
         .app_local_data_dir()
         .or_else(|_| app.path().app_cache_dir())
         .map_err(|e| format!("Failed to resolve update staging directory: {e}"))?;
-    download_and_launch_installer(&staging_root, expected_version.as_deref()).await?;
+    download_and_launch_installer(
+        &staging_root,
+        expected_version.as_deref(),
+        include_beta.unwrap_or(false),
+    )
+    .await?;
     app.exit(0);
     Ok(())
+}
+
+// --- Profile Snapshot & Rollback Commands ---
+
+#[tauri::command]
+pub fn list_profile_snapshots(
+    app: AppHandle,
+    profile_id: Option<String>,
+) -> Result<SnapshotListResponse, String> {
+    let cfg = config_dir(&app)?;
+    svc_list_snapshots(&cfg, profile_id.as_deref())
+}
+
+#[tauri::command]
+pub fn create_profile_snapshot(
+    app: AppHandle,
+    profile_id: String,
+    label: Option<String>,
+    note: Option<String>,
+    trigger: Option<String>,
+) -> Result<SnapshotSummary, String> {
+    let cfg = config_dir(&app)?;
+    let (settings, dp) = require_data_path(&cfg)?;
+    let trig = trigger.as_deref().unwrap_or("manual");
+    svc_create_snapshot(
+        &cfg,
+        &dp,
+        &profile_id,
+        label,
+        note,
+        trig,
+        settings.max_auto_snapshots_per_profile,
+    )
+}
+
+#[tauri::command]
+pub fn update_profile_snapshot_metadata(
+    app: AppHandle,
+    snapshot_id: String,
+    label: String,
+    note: Option<String>,
+) -> Result<SnapshotSummary, String> {
+    let cfg = config_dir(&app)?;
+    svc_update_snapshot_metadata(&cfg, &snapshot_id, label, note)
+}
+
+#[tauri::command]
+pub fn delete_profile_snapshot(
+    app: AppHandle,
+    snapshot_id: String,
+) -> Result<SnapshotStorageStats, String> {
+    let cfg = config_dir(&app)?;
+    svc_delete_snapshot(&cfg, &snapshot_id)
+}
+
+#[tauri::command]
+pub fn prune_profile_auto_snapshots(
+    app: AppHandle,
+    profile_id: Option<String>,
+    keep_per_profile: usize,
+) -> Result<SnapshotStorageStats, String> {
+    let cfg = config_dir(&app)?;
+    svc_prune_auto_snapshots(&cfg, profile_id.as_deref(), keep_per_profile)
+}
+
+#[tauri::command]
+pub fn preview_snapshot_restore(
+    app: AppHandle,
+    snapshot_id: String,
+) -> Result<SnapshotRestorePreview, String> {
+    let cfg = config_dir(&app)?;
+    let (settings, dp) = require_data_path(&cfg)?;
+    svc_preview_restore(&cfg, &dp, settings.active_profile_id.as_deref(), &snapshot_id)
+}
+
+#[tauri::command]
+pub fn restore_profile_snapshot(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    snapshot_id: String,
+    restore_configs: bool,
+) -> Result<SnapshotRestoreResult, String> {
+    if state.launcher.status().running {
+        return Err(
+            "Cannot roll back while Vintage Story is running. Please close the game first."
+                .to_string(),
+        );
+    }
+    let cfg = config_dir(&app)?;
+    let (mut settings, dp) = require_data_path(&cfg)?;
+    let res = svc_restore_snapshot(
+        &cfg,
+        &dp,
+        settings.active_profile_id.as_deref(),
+        &snapshot_id,
+        restore_configs,
+        true,
+        settings.max_auto_snapshots_per_profile,
+    )?;
+    settings.active_profile_id = Some(res.restored_profile.id.clone());
+    save_settings(&cfg, &settings)?;
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn clone_snapshot_to_profile(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    snapshot_id: String,
+    new_name: String,
+    restore_now: bool,
+    restore_configs: bool,
+) -> Result<SnapshotCloneResult, String> {
+    if restore_now && state.launcher.status().running {
+        return Err(
+            "Cannot switch and restore snapshot files while Vintage Story is running. Please close the game first."
+                .to_string(),
+        );
+    }
+    let cfg = config_dir(&app)?;
+    let (mut settings, dp) = require_data_path(&cfg)?;
+    let res = svc_clone_snapshot_to_profile(
+        &cfg,
+        &dp,
+        settings.active_profile_id.as_deref(),
+        &snapshot_id,
+        new_name,
+        restore_now,
+        restore_configs,
+        settings.max_auto_snapshots_per_profile,
+    )?;
+    if restore_now {
+        settings.active_profile_id = Some(res.profile.id.clone());
+        save_settings(&cfg, &settings)?;
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn generate_snapshot_modpack_code(
+    app: AppHandle,
+    snapshot_id: String,
+    pack_name: Option<String>,
+    author: Option<String>,
+    description: Option<String>,
+) -> Result<String, String> {
+    let cfg = config_dir(&app)?;
+    let (manifest, _) =
+        build_manifest_from_snapshot(&cfg, &snapshot_id, pack_name, author, description, false)?;
+    encode_share_code(&manifest)
+}
+
+#[tauri::command]
+pub fn export_snapshot_modpack_file(
+    app: AppHandle,
+    snapshot_id: String,
+    dest_path: String,
+    pack_name: Option<String>,
+    author: Option<String>,
+    description: Option<String>,
+    include_configs: bool,
+) -> Result<ModpackManifest, String> {
+    let cfg = config_dir(&app)?;
+    svc_export_snapshot_modpack_file(
+        &cfg,
+        &snapshot_id,
+        PathBuf::from(&dest_path).as_path(),
+        pack_name,
+        author,
+        description,
+        include_configs,
+    )
+}
+
+#[tauri::command]
+pub fn open_snapshots_folder(app: AppHandle) -> Result<(), String> {
+    let cfg = config_dir(&app)?;
+    let dir = snapshots_root(&cfg);
+    fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed to create snapshots directory: {e}"))?;
+    app.opener()
+        .open_path(dir.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|e| format!("Failed to open snapshots folder: {e}"))
 }
