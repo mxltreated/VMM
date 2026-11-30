@@ -21,6 +21,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Node
@@ -34,6 +35,84 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci --ignore-scripts
 
+      - name: Generate release notes
+        id: release_notes
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $version = $tag.TrimStart('v')
+          $escapedVersion = [regex]::Escape($version)
+          $sectionLines = [System.Collections.Generic.List[string]]::new()
+
+          if (Test-Path "CHANGELOG.md") {
+            $capturing = $false
+            foreach ($line in (Get-Content -Path "CHANGELOG.md" -Encoding UTF8)) {
+              if (-not $capturing -and $line -match "^##\s+\[?v?$escapedVersion\]?(?:\s|$|-|—)") {
+                $capturing = $true
+                continue
+              }
+              if ($capturing) {
+                if ($line -match "^##\s+") {
+                  break
+                }
+                $sectionLines.Add($line)
+              }
+            }
+          }
+
+          $prevTag = $null
+          $prevErrorPref = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          $described = git describe --tags --abbrev=0 --match "v*" "$tag^" 2>$null
+          if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($described)) {
+            $prevTag = ($described | Select-Object -First 1).Trim()
+          }
+          $ErrorActionPreference = $prevErrorPref
+
+          $notesBody = ($sectionLines -join "`n").Trim()
+
+          if ([string]::IsNullOrWhiteSpace($notesBody)) {
+            $range = if ($prevTag) { "$prevTag..$tag" } else { $tag }
+            $rawCommits = git log $range --no-merges --format="%x1e%s%x1f%b"
+            $commitText = ($rawCommits -join "`n")
+            $bulletLines = [System.Collections.Generic.List[string]]::new()
+            foreach ($entry in ($commitText -split [char]0x1e)) {
+              if ([string]::IsNullOrWhiteSpace($entry)) { continue }
+              $parts = $entry -split [char]0x1f, 2
+              $subject = $parts[0].Trim()
+              if ([string]::IsNullOrWhiteSpace($subject)) { continue }
+              $bulletLines.Add("- $subject")
+              if ($parts.Length -gt 1 -and -not [string]::IsNullOrWhiteSpace($parts[1])) {
+                foreach ($bodyLine in ($parts[1] -split "`r?`n")) {
+                  $trimmed = $bodyLine.Trim()
+                  if ([string]::IsNullOrWhiteSpace($trimmed)) { continue }
+                  if ($trimmed -match "^-\s+") {
+                    $bulletLines.Add("  $trimmed")
+                  } else {
+                    $bulletLines.Add("  - $trimmed")
+                  }
+                }
+              }
+            }
+            if ($bulletLines.Count -gt 0) {
+              $notesBody = "### What's Changed`n`n" + ($bulletLines -join "`n")
+            } else {
+              $notesBody = "See the assets below to download and install this release."
+            }
+          }
+
+          if ($prevTag) {
+            $notesBody = "$notesBody`n`n**Full Changelog**: https://github.com/$($env:GITHUB_REPOSITORY)/compare/$prevTag...$tag"
+          }
+
+          $delimiter = "RELEASE_NOTES_$([guid]::NewGuid().ToString('N'))"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "body<<$delimiter" -Encoding UTF8
+          Add-Content -Path $env:GITHUB_OUTPUT -Value $notesBody -Encoding UTF8
+          Add-Content -Path $env:GITHUB_OUTPUT -Value $delimiter -Encoding UTF8
+
       - name: Build and publish Tauri release
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
@@ -41,7 +120,7 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: 'Vintage Mod Manager v__VERSION__'
-          releaseBody: 'See the assets below to download and install this release.'
+          releaseBody: ${{ steps.release_notes.outputs.body }}
           releaseDraft: false
           prerelease: false
 
