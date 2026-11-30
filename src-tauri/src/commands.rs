@@ -17,8 +17,9 @@ use crate::services::game_logs::{
 };
 use crate::services::launcher::GameLauncher;
 use crate::services::local_mods::{
-    check_updates_for_mods, delete_mod as fs_delete_mod, mods_dir, scan_local_mods,
-    toggle_mod as fs_toggle_mod,
+    apply_cached_updates, check_updates_for_mods, collect_cached_updates,
+    delete_mod as fs_delete_mod, mods_dir, scan_local_mods, toggle_mod as fs_toggle_mod,
+    CachedModUpdate,
 };
 use crate::services::mod_configs::{
     list_mod_configs as svc_list_mod_configs, mod_config_dir,
@@ -48,8 +49,10 @@ use crate::services::settings::{
     load_settings, save_settings, OFFICIAL_GITHUB_REPO,
 };
 use futures_util::stream::{self, StreamExt};
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::RwLock;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
@@ -58,6 +61,7 @@ pub struct AppState {
     pub launcher: GameLauncher,
     pub server: ServerManager,
     pub p2p: P2pManager,
+    pub update_cache: RwLock<HashMap<String, CachedModUpdate>>,
 }
 
 fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -95,10 +99,19 @@ pub fn detect_paths() -> DetectedPaths {
 }
 
 #[tauri::command]
-pub fn list_local_mods(app: AppHandle) -> Result<Vec<LocalMod>, String> {
+pub fn list_local_mods(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<LocalMod>, String> {
     let cfg = config_dir(&app)?;
     let (_, dp) = require_data_path(&cfg)?;
-    scan_local_mods(&dp)
+    let mut mods = scan_local_mods(&dp)?;
+    let cache = state
+        .update_cache
+        .read()
+        .unwrap_or_else(|e| e.into_inner());
+    apply_cached_updates(&mut mods, &cache);
+    Ok(mods)
 }
 
 #[tauri::command]
@@ -149,7 +162,13 @@ pub async fn check_mod_updates(
     let cfg = config_dir(&app)?;
     let (_, dp) = require_data_path(&cfg)?;
     let mods = scan_local_mods(&dp)?;
-    Ok(check_updates_for_mods(&state.moddb, mods).await)
+    let checked = check_updates_for_mods(&state.moddb, mods).await;
+    let next_cache = collect_cached_updates(&checked);
+    *state
+        .update_cache
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = next_cache;
+    Ok(checked)
 }
 
 #[tauri::command]
@@ -564,7 +583,13 @@ pub fn open_data_folder(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn clear_moddb_cache(state: State<'_, AppState>) -> Result<(), String> {
-    state.moddb.clear_cache().await
+    state.moddb.clear_cache().await?;
+    state
+        .update_cache
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+    Ok(())
 }
 
 // --- Modpack Sharing Commands ---

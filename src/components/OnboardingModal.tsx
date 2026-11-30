@@ -97,7 +97,7 @@ export function OnboardingModal({
                   Welcome to Vintage Mod Manager
                 </h2>
                 <span className="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25">
-                  v1.2.5
+                  v1.2.6
                 </span>
               </div>
               <p className="text-xs text-zinc-500">

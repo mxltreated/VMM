@@ -7,6 +7,8 @@ use services::launcher::GameLauncher;
 use services::moddb::ModDbClient;
 use services::p2p::P2pManager;
 use services::server::ServerManager;
+use std::collections::HashMap;
+use std::sync::RwLock;
 use tauri::{Manager, RunEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -19,6 +21,7 @@ pub fn run() {
             launcher: GameLauncher::new(),
             server: ServerManager::new(),
             p2p: P2pManager::new(),
+            update_cache: RwLock::new(HashMap::new()),
         })
         .setup(|app| {
             if let Ok(cache_dir) = app.path().app_cache_dir() {

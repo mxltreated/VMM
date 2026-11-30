@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { ArrowUpCircle, FileText, Loader2, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowUpCircle, CheckCircle2, FileText, Loader2, X } from 'lucide-react';
 import { api } from '../api/tauri';
 import { htmlToPlainText } from '../utils/sanitize';
 import type { LocalMod, ModDbRelease } from '../types';
@@ -7,7 +7,7 @@ import type { LocalMod, ModDbRelease } from '../types';
 interface ModUpdateChangelogModalProps {
   mod: LocalMod;
   onClose: () => void;
-  onConfirmUpdate: (mod: LocalMod) => Promise<void>;
+  onConfirmUpdate: (mod: LocalMod) => Promise<boolean>;
 }
 
 export function ModUpdateChangelogModal({
@@ -18,7 +18,16 @@ export function ModUpdateChangelogModal({
   const [releases, setReleases] = useState<ModDbRelease[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [updating, setUpdating] = useState(false);
+  const [updatePhase, setUpdatePhase] = useState<'idle' | 'updating' | 'updated'>('idle');
+  const closeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -49,13 +58,33 @@ export function ModUpdateChangelogModal({
     };
   }, [mod.modid, mod.version]);
 
+  const handleClose = () => {
+    if (updatePhase === 'updating') return;
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    onClose();
+  };
+
   const handleConfirm = async () => {
-    setUpdating(true);
+    if (updatePhase !== 'idle') return;
+    setUpdatePhase('updating');
     try {
-      await onConfirmUpdate(mod);
+      const ok = await onConfirmUpdate(mod);
+      if (!ok) {
+        setUpdatePhase('idle');
+        onClose();
+        return;
+      }
+      setUpdatePhase('updated');
+      closeTimerRef.current = window.setTimeout(() => {
+        closeTimerRef.current = null;
+        onClose();
+      }, 900);
+    } catch {
+      setUpdatePhase('idle');
       onClose();
-    } finally {
-      setUpdating(false);
     }
   };
 
@@ -75,8 +104,9 @@ export function ModUpdateChangelogModal({
             </div>
           </div>
           <button
-            onClick={onClose}
-            className="text-zinc-500 hover:text-zinc-200 cursor-pointer"
+            onClick={handleClose}
+            disabled={updatePhase === 'updating'}
+            className="text-zinc-500 hover:text-zinc-200 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <X className="w-4 h-4" />
           </button>
@@ -120,25 +150,36 @@ export function ModUpdateChangelogModal({
 
         <div className="px-5 py-3.5 border-t border-white/[0.06] bg-[#10131b] flex items-center justify-end gap-2.5">
           <button
-            onClick={onClose}
-            className="px-3.5 py-2 rounded-lg text-zinc-400 hover:text-zinc-200 text-xs cursor-pointer"
+            onClick={handleClose}
+            disabled={updatePhase === 'updating'}
+            className="px-3.5 py-2 rounded-lg text-zinc-400 hover:text-zinc-200 text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             Cancel
           </button>
           <button
             onClick={handleConfirm}
-            disabled={updating}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-zinc-950 text-xs font-semibold cursor-pointer"
+            disabled={updatePhase !== 'idle'}
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-zinc-950 text-xs font-semibold transition-all duration-300 ${
+              updatePhase === 'updated'
+                ? 'bg-emerald-500 cursor-default animate-updated-glow'
+                : updatePhase === 'updating'
+                  ? 'bg-amber-500 opacity-75 cursor-wait'
+                  : 'bg-amber-500 hover:bg-amber-400 cursor-pointer'
+            }`}
           >
-            {updating ? (
+            {updatePhase === 'updated' ? (
+              <CheckCircle2 className="w-3.5 h-3.5 animate-check-pop" />
+            ) : updatePhase === 'updating' ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <ArrowUpCircle className="w-3.5 h-3.5" />
             )}
             <span>
-              {updating
-                ? 'Updating...'
-                : `Update to v${mod.latestVersion ?? ''}`}
+              {updatePhase === 'updated'
+                ? 'Updated'
+                : updatePhase === 'updating'
+                  ? 'Updating...'
+                  : `Update to v${mod.latestVersion ?? ''}`}
             </span>
           </button>
         </div>

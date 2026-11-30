@@ -66,6 +66,30 @@
   }
 }
 
+@keyframes checkPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.14);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes updatedGlow {
+  0% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45);
+  }
+  100% {
+    box-shadow: 0 0 0 10px rgba(16, 185, 129, 0);
+  }
+}
+
 .animate-fade-in {
   animation: fadeIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
@@ -82,11 +106,21 @@
   animation: slideInRight 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+.animate-check-pop {
+  animation: checkPop 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-updated-glow {
+  animation: updatedGlow 650ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-fade-in,
   .animate-slide-up,
   .animate-scale-in,
-  .animate-slide-right {
+  .animate-slide-right,
+  .animate-check-pop,
+  .animate-updated-glow {
     animation: none !important;
   }
 }

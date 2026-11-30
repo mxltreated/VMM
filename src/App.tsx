@@ -197,8 +197,8 @@ export function App() {
     }
   };
 
-  const handleUpdateMod = async (mod: LocalMod) => {
-    if (!mod.latestDownloadUrl || !mod.latestFilename) return;
+  const handleUpdateMod = async (mod: LocalMod): Promise<boolean> => {
+    if (!mod.latestDownloadUrl || !mod.latestFilename) return false;
     try {
       await api.downloadMod({
         modid: mod.modid,
@@ -207,8 +207,46 @@ export function App() {
         replaceOldFilename: mod.filename,
       });
       await Promise.all([refreshLocalMods(), refreshProfiles()]);
+      return true;
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : String(err));
+      return false;
+    }
+  };
+
+  const handleUpdateAllMods = async (
+    modsToUpdate: LocalMod[]
+  ): Promise<{ succeededModids: string[]; failedCount: number }> => {
+    const items: BatchDownloadItem[] = modsToUpdate
+      .filter((m) => m.latestDownloadUrl && m.latestFilename)
+      .map((m) => ({
+        modid: m.modid,
+        url: m.latestDownloadUrl as string,
+        filename: m.latestFilename as string,
+        replaceOldFilename: m.filename,
+      }));
+    if (items.length === 0) {
+      return { succeededModids: [], failedCount: 0 };
+    }
+    setBannerError(null);
+    try {
+      const result = await api.downloadModsBatch({ items, enableMods: [] });
+      const updatedSettings = await api.getSettings();
+      setSettings(updatedSettings);
+      await Promise.all([refreshLocalMods(), refreshProfiles()]);
+      if (result.failed.length > 0) {
+        const msg = result.failed
+          .map((f) => `${f.filename || f.modid}: ${f.error}`)
+          .join('; ');
+        setBannerError(`Some mod updates failed: ${msg}`);
+      }
+      return {
+        succeededModids: result.succeeded,
+        failedCount: result.failed.length,
+      };
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : String(err));
+      return { succeededModids: [], failedCount: items.length };
     }
   };
 
@@ -526,6 +564,7 @@ export function App() {
               onToggleMod={handleToggleMod}
               onDeleteMod={handleDeleteMod}
               onUpdateMod={handleUpdateMod}
+              onUpdateAllMods={handleUpdateAllMods}
               onConfigureMod={handleConfigureMod}
               onSelectMod={openInstalledModDetail}
               onCheckUpdates={handleCheckUpdates}
@@ -619,7 +658,7 @@ export function App() {
         </main>
 
         <footer className="h-7 shrink-0 border-t border-white/[0.04] bg-[#0e1015]/90 px-6 flex items-center justify-between text-[11px] text-zinc-600 select-none">
-          <span>Vintage Mod Manager (VMM) • v1.2.5</span>
+          <span>Vintage Mod Manager (VMM) • v1.2.6</span>
           <span>Modpack Sharing &amp; Encrypted P2P Multiplayer</span>
         </footer>
       </div>

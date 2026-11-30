@@ -330,6 +330,56 @@ pub async fn check_updates_for_mods(
     mods
 }
 
+/// Cached latest-release metadata for a mod returned by an update check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CachedModUpdate {
+    pub latest_version: String,
+    pub latest_download_url: Option<String>,
+    pub latest_filename: Option<String>,
+}
+
+/// Collects non-empty latest-version metadata keyed by lowercased mod ID.
+pub fn collect_cached_updates(mods: &[LocalMod]) -> HashMap<String, CachedModUpdate> {
+    let mut cache = HashMap::new();
+    for m in mods {
+        let key = m.modid.trim().to_lowercase();
+        if key.is_empty() {
+            continue;
+        }
+        if let Some(latest_version) = m
+            .latest_version
+            .as_ref()
+            .filter(|v| !v.trim().is_empty())
+        {
+            cache.insert(
+                key,
+                CachedModUpdate {
+                    latest_version: latest_version.clone(),
+                    latest_download_url: m.latest_download_url.clone(),
+                    latest_filename: m.latest_filename.clone(),
+                },
+            );
+        }
+    }
+    cache
+}
+
+/// Applies cached latest-release metadata to scanned local mods and recomputes `update_available`.
+pub fn apply_cached_updates(mods: &mut [LocalMod], cache: &HashMap<String, CachedModUpdate>) {
+    for m in mods {
+        let key = m.modid.trim().to_lowercase();
+        if key.is_empty() {
+            continue;
+        }
+        if let Some(info) = cache.get(&key) {
+            m.latest_version = Some(info.latest_version.clone());
+            m.latest_download_url = info.latest_download_url.clone();
+            m.latest_filename = info.latest_filename.clone();
+            m.update_available = is_newer_version(&m.version, &info.latest_version);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -427,5 +477,135 @@ mod tests {
         assert!(!is_newer_version("2.0.0", "1.9.9"));
         assert!(!is_newer_version("1.0.0", "1.0.0"));
         assert!(is_newer_version("1.2", "1.2.1"));
+    }
+
+    #[test]
+    fn test_cached_updates_persist_across_rescan_after_single_mod_update() {
+        let dir = tempdir().unwrap();
+        let mods_path = mods_dir(dir.path());
+        fs::create_dir_all(&mods_path).unwrap();
+
+        let mod_a_old = mods_path.join("moda_1.0.0.zip");
+        create_test_mod_zip(
+            &mod_a_old,
+            r#"{"modid":"moda","name":"Mod A","version":"1.0.0"}"#,
+        );
+        let mod_b = mods_path.join("modb_2.0.0.zip");
+        create_test_mod_zip(
+            &mod_b,
+            r#"{"modid":"modb","name":"Mod B","version":"2.0.0"}"#,
+        );
+        let mod_c = mods_path.join("modc_1.0.0.zip");
+        create_test_mod_zip(
+            &mod_c,
+            r#"{"modid":"modc","name":"Mod C","version":"1.0.0"}"#,
+        );
+
+        let mut initial_checked = scan_local_mods(dir.path()).unwrap();
+        for m in &mut initial_checked {
+            match m.modid.as_str() {
+                "moda" => {
+                    m.latest_version = Some("1.2.0".to_string());
+                    m.latest_download_url =
+                        Some("https://mods.vintagestory.at/download/moda_1.2.0.zip".to_string());
+                    m.latest_filename = Some("moda_1.2.0.zip".to_string());
+                    m.update_available = true;
+                }
+                "modb" => {
+                    m.latest_version = Some("2.1.0".to_string());
+                    m.latest_download_url =
+                        Some("https://mods.vintagestory.at/download/modb_2.1.0.zip".to_string());
+                    m.latest_filename = Some("modb_2.1.0.zip".to_string());
+                    m.update_available = true;
+                }
+                _ => {}
+            }
+        }
+
+        let cache = collect_cached_updates(&initial_checked);
+        assert_eq!(cache.len(), 2);
+
+        // Simulate updating only Mod A on disk and rescanning via list_local_mods
+        fs::remove_file(&mod_a_old).unwrap();
+        create_test_mod_zip(
+            &mods_path.join("moda_1.2.0.zip"),
+            r#"{"modid":"moda","name":"Mod A","version":"1.2.0"}"#,
+        );
+
+        let mut rescanned = scan_local_mods(dir.path()).unwrap();
+        apply_cached_updates(&mut rescanned, &cache);
+
+        let a = rescanned.iter().find(|m| m.modid == "moda").unwrap();
+        assert_eq!(a.version, "1.2.0");
+        assert_eq!(a.latest_version.as_deref(), Some("1.2.0"));
+        assert!(!a.update_available);
+
+        let b = rescanned.iter().find(|m| m.modid == "modb").unwrap();
+        assert_eq!(b.version, "2.0.0");
+        assert_eq!(b.latest_version.as_deref(), Some("2.1.0"));
+        assert_eq!(
+            b.latest_download_url.as_deref(),
+            Some("https://mods.vintagestory.at/download/modb_2.1.0.zip")
+        );
+        assert_eq!(b.latest_filename.as_deref(), Some("modb_2.1.0.zip"));
+        assert!(b.update_available);
+
+        let c = rescanned.iter().find(|m| m.modid == "modc").unwrap();
+        assert_eq!(c.latest_version, None);
+        assert!(!c.update_available);
+    }
+
+    #[test]
+    fn test_cached_updates_case_insensitive_and_skips_empty_modid() {
+        let mut checked = vec![
+            LocalMod {
+                filename: "carryon_1.0.0.zip".to_string(),
+                modid: " CarryOn ".to_string(),
+                name: "Carry On".to_string(),
+                version: "1.0.0".to_string(),
+                description: String::new(),
+                authors: vec![],
+                side: "Universal".to_string(),
+                enabled: true,
+                icon_base64: None,
+                dependencies: HashMap::new(),
+                latest_version: Some("1.1.0".to_string()),
+                latest_download_url: Some("https://example.com/carryon.zip".to_string()),
+                latest_filename: Some("carryon_1.1.0.zip".to_string()),
+                update_available: true,
+            },
+            LocalMod {
+                filename: "blank.zip".to_string(),
+                modid: "   ".to_string(),
+                name: "Blank".to_string(),
+                version: "1.0.0".to_string(),
+                description: String::new(),
+                authors: vec![],
+                side: "Universal".to_string(),
+                enabled: true,
+                icon_base64: None,
+                dependencies: HashMap::new(),
+                latest_version: Some("2.0.0".to_string()),
+                latest_download_url: None,
+                latest_filename: None,
+                update_available: true,
+            },
+        ];
+
+        let cache = collect_cached_updates(&checked);
+        assert_eq!(cache.len(), 1);
+        assert!(cache.contains_key("carryon"));
+
+        checked[0].modid = "carryon".to_string();
+        checked[0].latest_version = None;
+        checked[0].latest_download_url = None;
+        checked[0].latest_filename = None;
+        checked[0].update_available = false;
+
+        apply_cached_updates(&mut checked, &cache);
+        assert_eq!(checked[0].latest_version.as_deref(), Some("1.1.0"));
+        assert!(checked[0].update_available);
+        // Empty modid entry remains untouched
+        assert_eq!(checked[1].latest_version.as_deref(), Some("2.0.0"));
     }
 }

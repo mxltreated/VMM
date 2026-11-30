@@ -1,7 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   ArrowUpCircle,
+  CheckCircle2,
   FolderOpen,
+  Loader2,
   Package,
   RefreshCw,
   Search,
@@ -25,7 +29,10 @@ interface InstalledModsViewProps {
   downloads: Record<string, DownloadProgressEvent>;
   onToggleMod: (mod: LocalMod) => void;
   onDeleteMod: (mod: LocalMod) => void;
-  onUpdateMod: (mod: LocalMod) => Promise<void>;
+  onUpdateMod: (mod: LocalMod) => Promise<boolean>;
+  onUpdateAllMods: (
+    mods: LocalMod[]
+  ) => Promise<{ succeededModids: string[]; failedCount: number }>;
   onConfigureMod: (relPath: string) => void;
   onSelectMod: (mod: LocalMod) => void;
   onCheckUpdates: () => void;
@@ -43,6 +50,7 @@ export function InstalledModsView({
   onToggleMod,
   onDeleteMod,
   onUpdateMod,
+  onUpdateAllMods,
   onConfigureMod,
   onSelectMod,
   onCheckUpdates,
@@ -51,6 +59,182 @@ export function InstalledModsView({
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterMode>('all');
   const [pendingUpdateMod, setPendingUpdateMod] = useState<LocalMod | null>(null);
+  const [updatingModIds, setUpdatingModIds] = useState<Set<string>>(() => new Set());
+  const [recentlyUpdatedModIds, setRecentlyUpdatedModIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const updatedTimersRef = useRef<Map<string, number>>(new Map());
+  const [updateAllPhase, setUpdateAllPhase] = useState<'idle' | 'updating' | 'updated'>('idle');
+  const [updateAllConfirmOpen, setUpdateAllConfirmOpen] = useState(false);
+  const [updateAllHoverOpen, setUpdateAllHoverOpen] = useState(false);
+  const [updateAllCoords, setUpdateAllCoords] = useState<{ top: number; left: number }>({
+    top: 0,
+    left: 0,
+  });
+  const updateAllBtnRef = useRef<HTMLButtonElement>(null);
+  const updateAllPopoverRef = useRef<HTMLDivElement>(null);
+  const updateAllTimerRef = useRef<number | null>(null);
+
+  const updatableMods = useMemo(
+    () =>
+      mods.filter(
+        (m) => m.updateAvailable && m.latestDownloadUrl && m.latestFilename
+      ),
+    [mods]
+  );
+
+  useEffect(() => {
+    const timers = updatedTimersRef.current;
+    return () => {
+      for (const id of timers.values()) {
+        window.clearTimeout(id);
+      }
+      timers.clear();
+      if (updateAllTimerRef.current !== null) {
+        window.clearTimeout(updateAllTimerRef.current);
+      }
+    };
+  }, []);
+
+  const positionUpdateAllOverlay = useCallback(() => {
+    const el = updateAllBtnRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const width = 320;
+    const clampedLeft = Math.max(
+      12,
+      Math.min(rect.right - width, window.innerWidth - width - 12)
+    );
+    setUpdateAllCoords({ top: rect.bottom + 8, left: clampedLeft });
+  }, []);
+
+  useEffect(() => {
+    if (!updateAllConfirmOpen && !updateAllHoverOpen) return;
+    positionUpdateAllOverlay();
+    const onScrollOrResize = () => positionUpdateAllOverlay();
+    window.addEventListener('scroll', onScrollOrResize, true);
+    window.addEventListener('resize', onScrollOrResize);
+    return () => {
+      window.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('resize', onScrollOrResize);
+    };
+  }, [updateAllConfirmOpen, updateAllHoverOpen, positionUpdateAllOverlay]);
+
+  useEffect(() => {
+    if (!updateAllConfirmOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (
+        target &&
+        !updateAllBtnRef.current?.contains(target) &&
+        !updateAllPopoverRef.current?.contains(target)
+      ) {
+        setUpdateAllConfirmOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setUpdateAllConfirmOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [updateAllConfirmOpen]);
+
+  useEffect(() => {
+    if (updatableMods.length === 0) {
+      setUpdateAllConfirmOpen(false);
+    }
+  }, [updatableMods.length]);
+
+  const markModRecentlyUpdated = useCallback((key: string) => {
+    setRecentlyUpdatedModIds((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+    const existing = updatedTimersRef.current.get(key);
+    if (existing !== undefined) {
+      window.clearTimeout(existing);
+    }
+    const timerId = window.setTimeout(() => {
+      updatedTimersRef.current.delete(key);
+      setRecentlyUpdatedModIds((prev) => {
+        if (!prev.has(key)) return prev;
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }, 2400);
+    updatedTimersRef.current.set(key, timerId);
+  }, []);
+
+  const handleConfirmUpdate = async (mod: LocalMod): Promise<boolean> => {
+    const key = mod.modid.toLowerCase();
+    setUpdatingModIds((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+    try {
+      const ok = await onUpdateMod(mod);
+      if (ok) {
+        markModRecentlyUpdated(key);
+      }
+      return ok;
+    } finally {
+      setUpdatingModIds((prev) => {
+        if (!prev.has(key)) return prev;
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }
+  };
+
+  const handleRunUpdateAll = async () => {
+    const targets = updatableMods;
+    if (targets.length === 0 || updateAllPhase === 'updating') return;
+    setUpdateAllConfirmOpen(false);
+    setUpdateAllHoverOpen(false);
+    setUpdateAllPhase('updating');
+
+    const targetKeys = targets.map((m) => m.modid.toLowerCase());
+    setUpdatingModIds((prev) => {
+      const next = new Set(prev);
+      for (const k of targetKeys) next.add(k);
+      return next;
+    });
+
+    try {
+      const { succeededModids, failedCount } = await onUpdateAllMods(targets);
+      for (const id of succeededModids) {
+        markModRecentlyUpdated(id.toLowerCase());
+      }
+      if (succeededModids.length > 0 && failedCount === 0) {
+        setUpdateAllPhase('updated');
+        if (updateAllTimerRef.current !== null) {
+          window.clearTimeout(updateAllTimerRef.current);
+        }
+        updateAllTimerRef.current = window.setTimeout(() => {
+          updateAllTimerRef.current = null;
+          setUpdateAllPhase('idle');
+        }, 2200);
+      } else {
+        setUpdateAllPhase('idle');
+      }
+    } finally {
+      setUpdatingModIds((prev) => {
+        const next = new Set(prev);
+        for (const k of targetKeys) next.delete(k);
+        return next;
+      });
+    }
+  };
 
   const updatesCount = useMemo(
     () => mods.filter((m) => m.updateAvailable).length,
@@ -69,13 +253,29 @@ export function InstalledModsView({
 
   const filtered = useMemo(() => {
     const q = search.trim();
+    const isPrioritized = (m: LocalMod) =>
+      m.updateAvailable || recentlyUpdatedModIds.has(m.modid.toLowerCase());
+    const compareByName = (a: LocalMod, b: LocalMod) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+
     const base = mods.filter((m) => {
       if (filter === 'enabled' && !m.enabled) return false;
       if (filter === 'disabled' && m.enabled) return false;
-      if (filter === 'updates' && !m.updateAvailable) return false;
+      if (filter === 'updates' && !isPrioritized(m)) {
+        return false;
+      }
       return true;
     });
-    if (!q) return base;
+    if (!q) {
+      if (filter === 'all') {
+        return [...base].sort(
+          (a, b) =>
+            Number(isPrioritized(b)) - Number(isPrioritized(a)) ||
+            compareByName(a, b)
+        );
+      }
+      return base;
+    }
 
     return base
       .map((m) => ({
@@ -88,9 +288,16 @@ export function InstalledModsView({
         ]),
       }))
       .filter((entry) => entry.score > 0)
-      .sort((a, b) => b.score - a.score)
+      .sort(
+        (a, b) =>
+          b.score - a.score ||
+          (filter === 'all'
+            ? Number(isPrioritized(b.mod)) - Number(isPrioritized(a.mod))
+            : 0) ||
+          compareByName(a.mod, b.mod)
+      )
       .map((entry) => entry.mod);
-  }, [mods, search, filter]);
+  }, [mods, search, filter, recentlyUpdatedModIds]);
 
   return (
     <div className="flex flex-col h-full">
@@ -132,9 +339,58 @@ export function InstalledModsView({
         </div>
 
         <div className="flex items-center gap-2">
+          {(updatableMods.length > 0 || updateAllPhase !== 'idle') && (
+            <button
+              ref={updateAllBtnRef}
+              type="button"
+              onClick={() => {
+                if (updateAllPhase !== 'idle') return;
+                positionUpdateAllOverlay();
+                setUpdateAllHoverOpen(false);
+                setUpdateAllConfirmOpen((prev) => !prev);
+              }}
+              onMouseEnter={() => {
+                if (updateAllConfirmOpen || updateAllPhase !== 'idle') return;
+                positionUpdateAllOverlay();
+                setUpdateAllHoverOpen(true);
+              }}
+              onMouseLeave={() => setUpdateAllHoverOpen(false)}
+              onFocus={() => {
+                if (updateAllConfirmOpen || updateAllPhase !== 'idle') return;
+                positionUpdateAllOverlay();
+                setUpdateAllHoverOpen(true);
+              }}
+              onBlur={() => setUpdateAllHoverOpen(false)}
+              disabled={updateAllPhase !== 'idle'}
+              aria-expanded={updateAllConfirmOpen}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all duration-300 ${
+                updateAllPhase === 'updated'
+                  ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300 animate-updated-glow cursor-default'
+                  : updateAllPhase === 'updating'
+                    ? 'bg-amber-500/15 border-amber-500/30 text-amber-300 opacity-80 cursor-wait'
+                    : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/30 text-amber-300 cursor-pointer'
+              }`}
+            >
+              {updateAllPhase === 'updated' ? (
+                <CheckCircle2 className="w-3.5 h-3.5 animate-check-pop" />
+              ) : updateAllPhase === 'updating' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <ArrowUpCircle className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {updateAllPhase === 'updated'
+                  ? 'All Updated'
+                  : updateAllPhase === 'updating'
+                    ? 'Updating...'
+                    : `Update All (${updatableMods.length})`}
+              </span>
+            </button>
+          )}
+
           <button
             onClick={onCheckUpdates}
-            disabled={checkingUpdates || mods.length === 0}
+            disabled={checkingUpdates || mods.length === 0 || updateAllPhase === 'updating'}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#161922] hover:bg-white/[0.06] border border-white/[0.07] text-xs font-medium text-zinc-300 transition-colors cursor-pointer disabled:opacity-50"
           >
             <RefreshCw
@@ -174,7 +430,10 @@ export function InstalledModsView({
           <div className="space-y-2">
             {filtered.map((mod, idx) => {
               const dl = downloads[mod.modid];
-              const cleanModId = mod.modid.toLowerCase().replace(/[^a-z0-9]/g, '');
+              const modKey = mod.modid.toLowerCase();
+              const isUpdating = updatingModIds.has(modKey) || Boolean(dl && !dl.done);
+              const isRecentlyUpdated = recentlyUpdatedModIds.has(modKey);
+              const cleanModId = modKey.replace(/[^a-z0-9]/g, '');
               const matchedConfig = configs.find((c) => {
                 const base = c.filename.toLowerCase().replace(/[^a-z0-9]/g, '');
                 return cleanModId.length >= 3 && base.includes(cleanModId);
@@ -193,9 +452,11 @@ export function InstalledModsView({
                   onClick={() => onSelectMod(mod)}
                   style={{ animationDelay: `${Math.min(idx * 20, 220)}ms` }}
                   className={`animate-slide-up group flex items-center justify-between gap-4 p-3.5 rounded-xl border transition-all duration-150 cursor-pointer ${
-                    mod.enabled
-                      ? 'bg-[#141720] border-white/[0.06] hover:border-white/[0.14] hover:bg-[#171b26]'
-                      : 'bg-[#11131a]/60 border-white/[0.04] opacity-70 hover:opacity-100'
+                    isRecentlyUpdated
+                      ? 'bg-[#141720] border-emerald-500/35 hover:bg-[#171b26]'
+                      : mod.enabled
+                        ? 'bg-[#141720] border-white/[0.06] hover:border-white/[0.14] hover:bg-[#171b26]'
+                        : 'bg-[#11131a]/60 border-white/[0.04] opacity-70 hover:opacity-100'
                   }`}
                 >
                   <div className="flex items-center gap-3.5 min-w-0">
@@ -223,23 +484,35 @@ export function InstalledModsView({
                           evaluated={evaluatedDeps}
                           variant="local"
                         />
-                        {mod.updateAvailable && mod.latestVersion && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setPendingUpdateMod(mod);
-                            }}
-                            disabled={Boolean(dl && !dl.done)}
-                            title="View changelog and update"
-                            className="flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition-colors cursor-pointer"
-                          >
-                            <ArrowUpCircle className="w-3 h-3" />
-                            <span>
-                              {dl && !dl.done
-                                ? 'Updating...'
-                                : `Update to v${mod.latestVersion}`}
-                            </span>
-                          </button>
+                        {isRecentlyUpdated ? (
+                          <span className="flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 animate-updated-glow transition-all duration-300">
+                            <CheckCircle2 className="w-3 h-3 animate-check-pop" />
+                            <span>Updated</span>
+                          </span>
+                        ) : (
+                          mod.updateAvailable &&
+                          mod.latestVersion && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPendingUpdateMod(mod);
+                              }}
+                              disabled={isUpdating}
+                              title="View changelog and update"
+                              className="flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition-colors cursor-pointer disabled:opacity-70"
+                            >
+                              {isUpdating ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <ArrowUpCircle className="w-3 h-3" />
+                              )}
+                              <span>
+                                {isUpdating
+                                  ? 'Updating...'
+                                  : `Update to v${mod.latestVersion}`}
+                              </span>
+                            </button>
+                          )
                         )}
                       </div>
 
@@ -307,9 +580,79 @@ export function InstalledModsView({
         <ModUpdateChangelogModal
           mod={pendingUpdateMod}
           onClose={() => setPendingUpdateMod(null)}
-          onConfirmUpdate={onUpdateMod}
+          onConfirmUpdate={handleConfirmUpdate}
         />
       )}
+
+      {(updateAllHoverOpen || updateAllConfirmOpen) &&
+        updateAllPhase === 'idle' &&
+        updatableMods.length > 0 &&
+        createPortal(
+          updateAllConfirmOpen ? (
+            <div
+              ref={updateAllPopoverRef}
+              role="dialog"
+              aria-label="Confirm bulk mod update"
+              style={{
+                position: 'fixed',
+                top: updateAllCoords.top,
+                left: updateAllCoords.left,
+                zIndex: 9999,
+              }}
+              className="w-80 rounded-xl bg-[#161922]/98 backdrop-blur-md border border-white/[0.12] shadow-2xl p-3.5 text-xs text-zinc-200 animate-scale-in space-y-3"
+            >
+              <div className="flex items-center gap-2 font-semibold text-zinc-100">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>Update all {updatableMods.length} mods?</span>
+              </div>
+
+              <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/25 text-zinc-300 leading-relaxed">
+                Updating many mods at once can introduce version mismatches, dependency
+                conflicts, or break your modpack and saves. Make sure you know what
+                you&apos;re doing before continuing.
+              </div>
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setUpdateAllConfirmOpen(false)}
+                  className="px-2.5 py-1.5 rounded-lg text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRunUpdateAll}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold transition-colors cursor-pointer"
+                >
+                  <ArrowUpCircle className="w-3.5 h-3.5" />
+                  <span>Confirm Update All</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div
+              role="tooltip"
+              style={{
+                position: 'fixed',
+                top: updateAllCoords.top,
+                left: updateAllCoords.left,
+                zIndex: 9999,
+              }}
+              className="pointer-events-none w-80 rounded-xl bg-[#161922]/98 backdrop-blur-md border border-white/[0.12] shadow-2xl p-3 text-xs text-zinc-200 animate-fade-in space-y-1.5"
+            >
+              <div className="flex items-center gap-1.5 font-semibold text-amber-300">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>Bulk Update Warning</span>
+              </div>
+              <p className="text-zinc-300 leading-relaxed">
+                Updating many mods at once can break your modpack or cause
+                incompatibilities. Click to confirm you know what you&apos;re doing.
+              </p>
+            </div>
+          ),
+          document.body
+        )}
     </div>
   );
 }
