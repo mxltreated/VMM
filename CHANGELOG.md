@@ -2,6 +2,11 @@
 
 All notable changes to Vintage Mod Manager (VMM) will be documented in this file.
 
+## [1.3.0-rc.1] - 2026-12-01
+
+### Fixed
+- **Lenient `modinfo.json` Parsing & Mod Version Detection (#16)**: Matched Vintage Story's lenient JSON handling when scanning mod `.zip` archives and checking Mod DB dependencies—supporting case-insensitive JSON keys (`Version`, `ModID`, `Name`, etc.), trailing commas, comments, UTF-8/UTF-16 BOMs, unescaped control characters, and case-insensitive/backslash zip paths. Mods such as *Electrical Progressive*, *Genelib*, *Chiseled Block Retention*, *Plains and Valleys*, and *Material Needs* now display their actual installed versions, resolve cleanly on Mod DB, and no longer show false update prompts.
+
 ## [1.3.0-beta.4] - 2026-12-01
 
 ### Improved

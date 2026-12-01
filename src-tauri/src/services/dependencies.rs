@@ -524,9 +524,9 @@ pub async fn inspect_release_modinfo(
         .as_deref()
         .ok_or_else(|| "Release has no download URL".to_string())?;
     let cache_key = if release.releaseid > 0 {
-        format!("rel:{}", release.releaseid)
+        format!("rel:v2:{}", release.releaseid)
     } else {
-        format!("url:{url}")
+        format!("url:v2:{url}")
     };
 
     if let Some(cached) = moddb.get_cached_release_modinfo(&cache_key).await {

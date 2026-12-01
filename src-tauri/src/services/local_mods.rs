@@ -71,10 +71,220 @@ fn scan_directory(dir: &Path, enabled: bool, out: &mut Vec<LocalMod>) -> Result<
     Ok(())
 }
 
+fn decode_modinfo_text(bytes: &[u8]) -> String {
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    String::from_utf8_lossy(bytes)
+        .trim_start_matches('\u{feff}')
+        .to_string()
+}
+
+fn strip_json_comments_and_escape_controls(input: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+
+    while i < chars.len() {
+        let c = chars[i];
+        if in_string {
+            if escaped {
+                out.push(c);
+                escaped = false;
+            } else if c == '\\' {
+                out.push(c);
+                escaped = true;
+            } else if c == '"' {
+                out.push(c);
+                in_string = false;
+            } else if (c as u32) < 0x20 {
+                match c {
+                    '\t' => out.push_str("\\t"),
+                    '\n' => out.push_str("\\n"),
+                    '\r' => out.push_str("\\r"),
+                    _ => out.push_str(&format!("\\u{:04x}", c as u32)),
+                }
+            } else {
+                out.push(c);
+            }
+            i += 1;
+            continue;
+        }
+
+        if c == '"' {
+            out.push(c);
+            in_string = true;
+            i += 1;
+        } else if c == '/' && chars.get(i + 1) == Some(&'/') {
+            i += 2;
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+        } else if c == '/' && chars.get(i + 1) == Some(&'*') {
+            i += 2;
+            while i < chars.len() {
+                if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                    i += 2;
+                    break;
+                }
+                i += 1;
+            }
+            out.push(' ');
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+
+    out
+}
+
+fn strip_trailing_commas(input: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::with_capacity(input.len());
+    let mut in_string = false;
+    let mut escaped = false;
+
+    for (i, &c) in chars.iter().enumerate() {
+        if in_string {
+            out.push(c);
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+
+        if c == '"' {
+            in_string = true;
+            out.push(c);
+        } else if c == ',' {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if !matches!(chars.get(j), Some('}' | ']')) {
+                out.push(c);
+            }
+        } else {
+            out.push(c);
+        }
+    }
+
+    out
+}
+
+fn as_non_empty_trimmed_str(value: &serde_json::Value) -> Option<String> {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Parses `modinfo.json` bytes using Vintage Story's lenient JSON conventions
+/// (case-insensitive keys, trailing commas, comments, BOM/UTF-16, and control characters).
 pub fn parse_modinfo_bytes(bytes: &[u8]) -> Option<ModInfo> {
-    let raw = std::str::from_utf8(bytes).ok()?;
-    let cleaned = raw.trim_start_matches('\u{feff}');
-    serde_json::from_str::<ModInfo>(cleaned).ok()
+    let decoded = decode_modinfo_text(bytes);
+    let no_comments = strip_json_comments_and_escape_controls(&decoded);
+    let cleaned = strip_trailing_commas(&no_comments);
+    let value: serde_json::Value = serde_json::from_str(&cleaned).ok()?;
+    let obj = value.as_object()?;
+
+    let mut info = ModInfo::default();
+    for (key, val) in obj {
+        match key.to_ascii_lowercase().as_str() {
+            "modid" => {
+                if info.modid.is_none() {
+                    info.modid = as_non_empty_trimmed_str(val);
+                }
+            }
+            "name" => {
+                if info.name.is_none() {
+                    info.name = as_non_empty_trimmed_str(val);
+                }
+            }
+            "version" => {
+                if info.version.is_none() {
+                    info.version = match val {
+                        serde_json::Value::Number(n) => Some(n.to_string()),
+                        _ => as_non_empty_trimmed_str(val),
+                    };
+                }
+            }
+            "description" => {
+                if info.description.is_none() {
+                    if let serde_json::Value::String(s) = val {
+                        info.description = Some(s.clone());
+                    }
+                }
+            }
+            "side" => {
+                if info.side.is_none() {
+                    info.side = as_non_empty_trimmed_str(val);
+                }
+            }
+            "type" => {
+                if info.mod_type.is_none() {
+                    info.mod_type = as_non_empty_trimmed_str(val);
+                }
+            }
+            "authors" => {
+                if info.authors.is_none() {
+                    match val {
+                        serde_json::Value::Array(arr) => {
+                            let authors: Vec<String> =
+                                arr.iter().filter_map(as_non_empty_trimmed_str).collect();
+                            info.authors = Some(authors);
+                        }
+                        serde_json::Value::String(s) => {
+                            let trimmed = s.trim();
+                            if !trimmed.is_empty() {
+                                info.authors = Some(vec![trimmed.to_string()]);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "dependencies" => {
+                if info.dependencies.is_none() {
+                    if let serde_json::Value::Object(map) = val {
+                        let mut deps = HashMap::new();
+                        for (dep_k, dep_v) in map {
+                            let dep_ver = match dep_v {
+                                serde_json::Value::String(s) => s.clone(),
+                                serde_json::Value::Number(n) => n.to_string(),
+                                serde_json::Value::Null => String::new(),
+                                _ => continue,
+                            };
+                            deps.insert(dep_k.clone(), dep_ver);
+                        }
+                        info.dependencies = Some(deps);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    Some(info)
 }
 
 fn encode_png_icon(bytes: &[u8]) -> Option<String> {
@@ -156,28 +366,58 @@ pub fn read_mod_zip(path: &Path, filename: String, enabled: bool) -> LocalMod {
     }
 
     if mod_info.is_none() || icon_base64.is_none() {
+        let mut exact_modinfo_idx: Option<usize> = None;
+        let mut nested_modinfo_idx: Option<usize> = None;
+        let mut exact_icon_idx: Option<usize> = None;
+        let mut nested_icon_idx: Option<usize> = None;
+
         for i in 0..archive.len() {
-            if mod_info.is_some() && icon_base64.is_some() {
-                break;
-            }
-            let mut entry = match archive.by_index(i) {
+            let entry = match archive.by_index(i) {
                 Ok(e) => e,
                 Err(_) => continue,
             };
             if entry.is_dir() || is_zip_symlink(entry.unix_mode()) {
                 continue;
             }
-            let lower = entry.name().to_ascii_lowercase();
-
-            if mod_info.is_none() && (lower == "modinfo.json" || lower.ends_with("/modinfo.json")) {
-                if let Ok(bytes) = read_bounded(&mut entry, MAX_MODINFO_BYTES, "modinfo.json") {
-                    mod_info = parse_modinfo_bytes(&bytes);
+            let normalized = entry.name().replace('\\', "/").to_ascii_lowercase();
+            if mod_info.is_none() {
+                if normalized == "modinfo.json" && exact_modinfo_idx.is_none() {
+                    exact_modinfo_idx = Some(i);
+                } else if normalized.ends_with("/modinfo.json") && nested_modinfo_idx.is_none() {
+                    nested_modinfo_idx = Some(i);
                 }
-            } else if icon_base64.is_none()
-                && (lower == "modicon.png" || lower.ends_with("/modicon.png"))
-            {
-                if let Ok(bytes) = read_bounded(&mut entry, MAX_MODICON_BYTES, "modicon.png") {
-                    icon_base64 = encode_png_icon(&bytes);
+            }
+            if icon_base64.is_none() {
+                if normalized == "modicon.png" && exact_icon_idx.is_none() {
+                    exact_icon_idx = Some(i);
+                } else if normalized.ends_with("/modicon.png") && nested_icon_idx.is_none() {
+                    nested_icon_idx = Some(i);
+                }
+            }
+        }
+
+        if mod_info.is_none() {
+            for idx in [exact_modinfo_idx, nested_modinfo_idx].into_iter().flatten() {
+                if let Ok(mut entry) = archive.by_index(idx) {
+                    if let Ok(bytes) = read_bounded(&mut entry, MAX_MODINFO_BYTES, "modinfo.json") {
+                        if let Some(parsed) = parse_modinfo_bytes(&bytes) {
+                            mod_info = Some(parsed);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        if icon_base64.is_none() {
+            for idx in [exact_icon_idx, nested_icon_idx].into_iter().flatten() {
+                if let Ok(mut entry) = archive.by_index(idx) {
+                    if let Ok(bytes) = read_bounded(&mut entry, MAX_MODICON_BYTES, "modicon.png") {
+                        if let Some(encoded) = encode_png_icon(&bytes) {
+                            icon_base64 = Some(encoded);
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -204,10 +444,16 @@ pub fn read_mod_zip(path: &Path, filename: String, enabled: bool) -> LocalMod {
         filename,
         modid,
         name,
-        version: mod_info.version.unwrap_or_else(|| "0.0.0".to_string()),
+        version: mod_info
+            .version
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "0.0.0".to_string()),
         description: mod_info.description.unwrap_or_default(),
         authors: mod_info.authors.unwrap_or_default(),
-        side: mod_info.side.unwrap_or_else(|| "Universal".to_string()),
+        side: mod_info
+            .side
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "Universal".to_string()),
         enabled,
         icon_base64,
         dependencies: mod_info.dependencies.unwrap_or_default(),
@@ -607,5 +853,197 @@ mod tests {
         assert!(checked[0].update_available);
         // Empty modid entry remains untouched
         assert_eq!(checked[1].latest_version.as_deref(), Some("2.0.0"));
+    }
+
+    #[test]
+    fn parses_mixed_and_pascal_case_modinfo_keys() {
+        // Mixed casing like Electrical Progressive: Core
+        let mixed = br#"{
+            "type": "code",
+            "modid": "electricalprogressivecore",
+            "name": "Electrical Progressive: Core",
+            "authors": ["Tehtelev", "Kotl"],
+            "description": "Electrical logic library.",
+            "Version": "3.4.0",
+            "dependencies": {
+                "game": "1.22.0"
+            }
+        }"#;
+        let parsed_mixed = parse_modinfo_bytes(mixed).unwrap();
+        assert_eq!(
+            parsed_mixed.modid.as_deref(),
+            Some("electricalprogressivecore")
+        );
+        assert_eq!(
+            parsed_mixed.name.as_deref(),
+            Some("Electrical Progressive: Core")
+        );
+        assert_eq!(parsed_mixed.version.as_deref(), Some("3.4.0"));
+        assert_eq!(
+            parsed_mixed
+                .dependencies
+                .as_ref()
+                .and_then(|d| d.get("game"))
+                .map(String::as_str),
+            Some("1.22.0")
+        );
+        assert!(!is_newer_version(
+            parsed_mixed.version.as_deref().unwrap(),
+            "3.4.0"
+        ));
+
+        // Full PascalCase like Chiseled Block Retention / Rock Strata Variety
+        let pascal = br#"{
+            "Type": "code",
+            "ModID": "rockstratavariety",
+            "Name": "Rock Strata Variety",
+            "Description": "Patches rock strata generation.",
+            "Version": "0.0.4",
+            "Authors": ["chisps"],
+            "Side": "Server",
+            "Dependencies": {
+                "game": "1.21.0"
+            }
+        }"#;
+        let parsed_pascal = parse_modinfo_bytes(pascal).unwrap();
+        assert_eq!(parsed_pascal.modid.as_deref(), Some("rockstratavariety"));
+        assert_eq!(parsed_pascal.name.as_deref(), Some("Rock Strata Variety"));
+        assert_eq!(parsed_pascal.version.as_deref(), Some("0.0.4"));
+        assert_eq!(parsed_pascal.side.as_deref(), Some("Server"));
+        assert_eq!(
+            parsed_pascal.authors,
+            Some(vec!["chisps".to_string()])
+        );
+        assert_eq!(
+            parsed_pascal
+                .dependencies
+                .as_ref()
+                .and_then(|d| d.get("game"))
+                .map(String::as_str),
+            Some("1.21.0")
+        );
+    }
+
+    #[test]
+    fn parses_trailing_commas_and_comments_while_preserving_urls() {
+        let json = br#"{
+            // Single-line comment
+            "type": "content",
+            "modid": "morefogplease",
+            "name": "More Fog Please",
+            "authors": [
+                "Nephelangelo",
+            ],
+            "description": "Contains \"https://mods.vintagestory.at/morefogplease\" and \\\" /* not a comment */",
+            "Website": "https://mods.vintagestory.at/morefogplease",
+            "version": "0.0.2",
+            /* Block comment before dependencies */
+            "dependencies": {
+                "game": "1.22.0", // trailing comma before comment
+            },
+            "RequiredOnServer": true, /* trailing comma + block comment */
+        }"#;
+
+        let parsed = parse_modinfo_bytes(json).unwrap();
+        assert_eq!(parsed.modid.as_deref(), Some("morefogplease"));
+        assert_eq!(parsed.name.as_deref(), Some("More Fog Please"));
+        assert_eq!(parsed.version.as_deref(), Some("0.0.2"));
+        assert_eq!(parsed.authors, Some(vec!["Nephelangelo".to_string()]));
+        assert!(parsed
+            .description
+            .as_deref()
+            .unwrap()
+            .contains("/* not a comment */"));
+        assert_eq!(
+            parsed
+                .dependencies
+                .as_ref()
+                .and_then(|d| d.get("game"))
+                .map(String::as_str),
+            Some("1.22.0")
+        );
+    }
+
+    #[test]
+    fn parses_lenient_types_control_chars_and_boms() {
+        // String authors, null dependencies, null dep value, raw tab, UTF-8 BOM
+        let mut utf8_bom = vec![0xEF, 0xBB, 0xBF];
+        utf8_bom.extend_from_slice(
+            b"{\n\t\"modid\": \"solo\",\n\t\"name\": \"Solo Mod\",\n\t\"version\": \"1.2.3\",\n\t\"authors\": \"SoloAuthor\",\n\t\"description\": \"Line1\tTabbed\",\n\t\"dependencies\": null\n}",
+        );
+        let parsed = parse_modinfo_bytes(&utf8_bom).unwrap();
+        assert_eq!(parsed.modid.as_deref(), Some("solo"));
+        assert_eq!(parsed.version.as_deref(), Some("1.2.3"));
+        assert_eq!(parsed.authors, Some(vec!["SoloAuthor".to_string()]));
+        assert_eq!(parsed.description.as_deref(), Some("Line1\tTabbed"));
+        assert_eq!(parsed.dependencies, None);
+
+        // Null dependency version value
+        let null_dep_val =
+            br#"{"modid":"nulldep","name":"NullDep","version":"1.0.0","dependencies":{"game":null}}"#;
+        let parsed_null_dep = parse_modinfo_bytes(null_dep_val).unwrap();
+        assert_eq!(
+            parsed_null_dep
+                .dependencies
+                .as_ref()
+                .and_then(|d| d.get("game"))
+                .map(String::as_str),
+            Some("")
+        );
+
+        // UTF-16 LE BOM
+        let text = r#"{"ModID":"utf16mod","Name":"UTF16 Mod","Version":"2.5.0"}"#;
+        let mut utf16_le = vec![0xFF, 0xFE];
+        for unit in text.encode_utf16() {
+            utf16_le.extend_from_slice(&unit.to_le_bytes());
+        }
+        let parsed_u16 = parse_modinfo_bytes(&utf16_le).unwrap();
+        assert_eq!(parsed_u16.modid.as_deref(), Some("utf16mod"));
+        assert_eq!(parsed_u16.name.as_deref(), Some("UTF16 Mod"));
+        assert_eq!(parsed_u16.version.as_deref(), Some("2.5.0"));
+    }
+
+    #[test]
+    fn read_mod_zip_prefers_root_case_insensitive_and_supports_backslash_paths() {
+        let dir = tempdir().unwrap();
+
+        // Capitalized root ModInfo.json should win over earlier nested nested/modinfo.json
+        let root_wins_zip = dir.path().join("ChiseledBlockRetention-2.0.1.zip");
+        {
+            let file = fs::File::create(&root_wins_zip).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            zip.start_file("nested/modinfo.json", SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(br#"{"modid":"wrong","name":"Wrong","version":"9.9.9"}"#)
+                .unwrap();
+            zip.start_file("ModInfo.json", SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(
+                br#"{"Type":"content","Name":"Chiseled Block Retention","Version":"2.0.1","ModID":"cbr"}"#,
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        }
+        let parsed_root =
+            read_mod_zip(&root_wins_zip, "ChiseledBlockRetention-2.0.1.zip".to_string(), true);
+        assert_eq!(parsed_root.modid, "cbr");
+        assert_eq!(parsed_root.name, "Chiseled Block Retention");
+        assert_eq!(parsed_root.version, "2.0.1");
+
+        // Windows backslash separator inside zip archive
+        let backslash_zip = dir.path().join("backslash_mod.zip");
+        {
+            let file = fs::File::create(&backslash_zip).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            zip.start_file(r"subfolder\ModInfo.json", SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(br#"{"modid":"genelib","name":"Genelib","version":"3.2.1",}"#)
+                .unwrap();
+            zip.finish().unwrap();
+        }
+        let parsed_bs = read_mod_zip(&backslash_zip, "backslash_mod.zip".to_string(), true);
+        assert_eq!(parsed_bs.modid, "genelib");
+        assert_eq!(parsed_bs.name, "Genelib");
+        assert_eq!(parsed_bs.version, "3.2.1");
     }
 }
