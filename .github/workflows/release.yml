@@ -123,6 +123,7 @@ jobs:
           releaseBody: ${{ steps.release_notes.outputs.body }}
           releaseDraft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
+          args: ${{ contains(github.ref_name, '-') && '--bundles nsis' || '' }}
 
       - name: Upload standalone zip for in-app updates
         shell: pwsh

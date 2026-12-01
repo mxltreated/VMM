@@ -19,7 +19,7 @@ When releasing or bumping a VMM version:
 ### Beta / Prerelease Builds
 - Use SemVer prerelease versions such as `1.3.0-beta.1` (tag `v1.3.0-beta.1`) across all 6 version locations and `CHANGELOG.md` (`## [1.3.0-beta.1] - YYYY-MM-DD`).
 - `.github/workflows/release.yml` automatically sets `prerelease: true` for any tag containing `-`, keeping beta builds hidden from stable users (`/releases/latest`) and visible only to users who enable **Opt in to Beta Releases** (`/releases?per_page=20`, SemVer-ordered).
-- Note: WiX MSI `ProductVersion` ignores prerelease suffixes (`Major.Minor.Patch` only), while NSIS and the standalone `VMM-windows-x64.zip` (used by the in-app updater) handle SemVer prereleases cleanly.
+- Note: WiX MSI rejects non-numeric SemVer prerelease suffixes (`-beta.1`, `-rc.1`), so `.github/workflows/release.yml` passes `--bundles nsis` for prerelease tags (building NSIS + standalone `VMM-windows-x64.zip` used by the in-app updater) while keeping both NSIS and MSI on stable releases.
 - When adding a new field to `AppSettings`, update both `impl Default for AppSettings` in `src-tauri/src/models.rs` and the initial `AppSettings { ... }` struct in `load_settings` (`src-tauri/src/services/settings.rs`).
 
 ## Themes & UI Cohesiveness
