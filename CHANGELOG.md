@@ -2,6 +2,15 @@
 
 All notable changes to Vintage Mod Manager (VMM) will be documented in this file.
 
+## [1.3.0-beta.2] - 2026-11-30
+
+### Added
+- **3-Tab Multiplayer Hub (`Servers`, `P2P Co-op`, `Dedicated Server`)**: Reorganized Multiplayer into dedicated tabs with live active-status and online-player indicator pills.
+- **Saved Servers & Profile-Linked Direct Join**: Bookmark servers with linked VMM profiles and optional modpack sync URL/`vmm1:` codes, launch with 1-click **Switch & Play** or **Sync Pack**, and connect/bookmark from the **Direct Connect** bar.
+- **Smart P2P Invite Sync**: Paste a host's Full Invite (`vmm-p2p:` + `vmm1:`) to preview missing mods and **Sync Mods & Connect** into a reused `<PackName> (Co-op)` profile in one step.
+- **Dedicated Server Admin & Live Players**: Live online-player tracking parsed from server logs, clickable player chips, quick admin controls (**Save World**, **List Players**, **Set Day**, **Op**, **Whitelist**, **Kick**), **Restart Server**, and **Open Server Folder**.
+- **External Server Mod Bundle Exporter**: Audits Universal/Server/Client-only mods and exports server-compatible mods (plus optional `ModConfig/` files and `server-modlist.txt`) as a `.zip` or directly into a target server folder.
+
 ## [1.3.0-beta.1] - 2026-11-30
 
 ### Added

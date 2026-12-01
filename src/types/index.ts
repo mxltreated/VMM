@@ -226,11 +226,39 @@ export interface ServerStatus {
   port: number;
   exePath: string | null;
   dataPath: string | null;
+  onlinePlayers?: string[];
 }
 
 export interface ServerLogEvent {
   line: string;
   isError: boolean;
+}
+
+export interface SavedServer {
+  id: string;
+  name: string;
+  address: string;
+  linkedProfileId: string | null;
+  modpackUrl: string | null;
+  notes: string | null;
+  lastPlayedUnix: number | null;
+}
+
+export interface SavedServerInput {
+  id?: string | null;
+  name: string;
+  address: string;
+  linkedProfileId?: string | null;
+  modpackUrl?: string | null;
+  notes?: string | null;
+}
+
+export interface ServerBundleExportResult {
+  destPath: string;
+  includedMods: string[];
+  skippedClientMods: string[];
+  includedConfigs: number;
+  totalBytes: number;
 }
 
 export interface AppUpdateInfo {

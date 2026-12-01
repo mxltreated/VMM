@@ -352,6 +352,49 @@ pub struct ServerStatus {
     pub port: u16,
     pub exe_path: Option<String>,
     pub data_path: Option<String>,
+    #[serde(default)]
+    pub online_players: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedServer {
+    pub id: String,
+    pub name: String,
+    pub address: String,
+    #[serde(default)]
+    pub linked_profile_id: Option<String>,
+    #[serde(default)]
+    pub modpack_url: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub last_played_unix: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedServerInput {
+    #[serde(default)]
+    pub id: Option<String>,
+    pub name: String,
+    pub address: String,
+    #[serde(default)]
+    pub linked_profile_id: Option<String>,
+    #[serde(default)]
+    pub modpack_url: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerBundleExportResult {
+    pub dest_path: String,
+    pub included_mods: Vec<String>,
+    pub skipped_client_mods: Vec<String>,
+    pub included_configs: usize,
+    pub total_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

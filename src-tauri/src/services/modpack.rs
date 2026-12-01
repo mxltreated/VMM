@@ -497,6 +497,7 @@ pub async fn apply_modpack_import(
     profile_name: Option<String>,
     restore_configs: bool,
     expected_manifest_hash: Option<&str>,
+    reuse_existing_profile: bool,
 ) -> Result<ModpackImportResult, String> {
     let preview = preview_modpack_import(source, moddb, data_path).await?;
     if let Some(expected) = expected_manifest_hash {
@@ -552,15 +553,31 @@ pub async fn apply_modpack_import(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| preview.manifest.name.clone());
 
-    let new_profile = create_profile(config_dir, Some(data_path), target_name, false)?;
     let mut profiles = load_profiles(config_dir, Some(data_path))?;
+    let target_id = if reuse_existing_profile {
+        if let Some(existing) = profiles
+            .iter()
+            .find(|p| !p.is_builtin && p.name.eq_ignore_ascii_case(&target_name))
+        {
+            existing.id.clone()
+        } else {
+            let created = create_profile(config_dir, Some(data_path), target_name, false)?;
+            profiles = load_profiles(config_dir, Some(data_path))?;
+            created.id
+        }
+    } else {
+        let created = create_profile(config_dir, Some(data_path), target_name, false)?;
+        profiles = load_profiles(config_dir, Some(data_path))?;
+        created.id
+    };
+
     let mut deduped = HashSet::new();
     let unique_enabled: Vec<String> = enabled_modids
         .into_iter()
         .filter(|id| deduped.insert(id.to_lowercase()))
         .collect();
 
-    if let Some(p) = profiles.iter_mut().find(|p| p.id == new_profile.id) {
+    if let Some(p) = profiles.iter_mut().find(|p| p.id == target_id) {
         p.enabled_modids = unique_enabled;
         p.settings.game_version = preview.manifest.game_version.clone();
         p.settings.notes = preview.manifest.description.clone();
@@ -571,7 +588,7 @@ pub async fn apply_modpack_import(
         }
     }
     save_profiles(config_dir, &profiles)?;
-    let switched = switch_profile(config_dir, data_path, &new_profile.id)?;
+    let switched = switch_profile(config_dir, data_path, &target_id)?;
 
     Ok(ModpackImportResult {
         profile: switched,

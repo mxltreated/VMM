@@ -3,9 +3,10 @@ use crate::models::{
     CrashAnalysisReport, DetectedPaths, DownloadProgressEvent, EnableModItem, GameLogContent,
     GameLogFile, GameStatus, LocalMod, ModConfigFile, ModDbDetail, ModDbFilters, ModDbRelease,
     ModDbSummary, ModDependenciesSummary, ModInstallPlan, ModProfile, ModpackImportPreview,
-    ModpackImportResult, ModpackManifest, P2pStatus, ProfileSettings, ServerConfigSummary,
-    ServerLogEvent, ServerStatus, SnapshotCloneResult, SnapshotListResponse,
-    SnapshotRestorePreview, SnapshotRestoreResult, SnapshotStorageStats, SnapshotSummary,
+    ModpackImportResult, ModpackManifest, P2pStatus, ProfileSettings, SavedServer,
+    SavedServerInput, ServerBundleExportResult, ServerConfigSummary, ServerLogEvent, ServerStatus,
+    SnapshotCloneResult, SnapshotListResponse, SnapshotRestorePreview, SnapshotRestoreResult,
+    SnapshotStorageStats, SnapshotSummary,
 };
 use crate::services::dependencies::{
     inspect_mod_dependencies_batch as svc_inspect_mod_dependencies_batch,
@@ -32,7 +33,12 @@ use crate::services::modpack::{
     encode_share_code, export_modpack_file as svc_export_modpack_file,
     preview_modpack_import as svc_preview_modpack_import,
 };
-use crate::services::multiplayer::join_server as svc_join_server;
+use crate::services::multiplayer::{
+    delete_saved_server as svc_delete_saved_server, join_server as svc_join_server,
+    load_saved_servers as svc_load_saved_servers,
+    mark_saved_server_played as svc_mark_saved_server_played,
+    upsert_saved_server as svc_upsert_saved_server,
+};
 use crate::services::p2p::P2pManager;
 use crate::services::profiles::{
     clear_profile_mod_pins as svc_clear_profile_mod_pins, create_profile as svc_create_profile,
@@ -43,7 +49,8 @@ use crate::services::profiles::{
 };
 use crate::services::security::validate_external_http_url;
 use crate::services::server::{
-    default_server_data_path, detect_server_exe, ensure_server_config_exists, load_server_config,
+    default_server_data_path, detect_server_exe, ensure_server_config_exists,
+    export_server_bundle_folder, export_server_bundle_zip, load_server_config,
     load_server_config_raw, save_server_config, save_server_config_raw, ServerManager,
 };
 use crate::services::settings::{
@@ -696,6 +703,7 @@ pub async fn apply_modpack_import(
     profile_name: Option<String>,
     restore_configs: bool,
     expected_manifest_hash: Option<String>,
+    reuse_existing_profile: Option<bool>,
 ) -> Result<ModpackImportResult, String> {
     let cfg = config_dir(&app)?;
     let (mut settings, dp) = require_data_path(&cfg)?;
@@ -720,6 +728,7 @@ pub async fn apply_modpack_import(
         profile_name,
         restore_configs,
         expected_manifest_hash.as_deref(),
+        reuse_existing_profile.unwrap_or(false),
     )
     .await?;
     settings.active_profile_id = Some(res.profile.id.clone());
@@ -890,6 +899,115 @@ pub async fn stop_dedicated_server(state: State<'_, AppState>) -> Result<ServerS
 #[tauri::command]
 pub fn send_server_command(state: State<'_, AppState>, command: String) -> Result<(), String> {
     state.server.send_command(&command)
+}
+
+#[tauri::command]
+pub fn list_saved_servers(app: AppHandle) -> Result<Vec<SavedServer>, String> {
+    let cfg = config_dir(&app)?;
+    svc_load_saved_servers(&cfg)
+}
+
+#[tauri::command]
+pub fn save_saved_server(
+    app: AppHandle,
+    input: SavedServerInput,
+) -> Result<Vec<SavedServer>, String> {
+    let cfg = config_dir(&app)?;
+    svc_upsert_saved_server(&cfg, input)
+}
+
+#[tauri::command]
+pub fn delete_saved_server(app: AppHandle, server_id: String) -> Result<Vec<SavedServer>, String> {
+    let cfg = config_dir(&app)?;
+    svc_delete_saved_server(&cfg, &server_id)
+}
+
+#[tauri::command]
+pub fn join_saved_server(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    server_id: String,
+) -> Result<GameStatus, String> {
+    let cfg = config_dir(&app)?;
+    let mut settings = load_settings(&cfg)?;
+    let servers = svc_load_saved_servers(&cfg)?;
+    let server = servers
+        .into_iter()
+        .find(|s| s.id == server_id)
+        .ok_or_else(|| format!("Saved server '{server_id}' not found"))?;
+
+    if let Some(target_pid) = server
+        .linked_profile_id
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
+        if settings.active_profile_id.as_deref() != Some(target_pid) {
+            if state.launcher.status().running {
+                return Err(
+                    "Cannot switch profiles while Vintage Story is running. Please close the game first."
+                        .to_string(),
+                );
+            }
+            let (_, dp) = require_data_path(&cfg)?;
+            let switched = svc_switch_profile(&cfg, &dp, target_pid)?;
+            settings.active_profile_id = Some(switched.id);
+            save_settings(&cfg, &settings)?;
+        }
+    }
+
+    let status = join_server(app.clone(), state, server.address)?;
+    let _ = svc_mark_saved_server_played(&cfg, &server_id);
+    Ok(status)
+}
+
+#[tauri::command]
+pub async fn restart_dedicated_server(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    port: u16,
+    max_clients: u32,
+) -> Result<ServerStatus, String> {
+    let _ = state.server.stop_async().await?;
+    let cfg = config_dir(&app)?;
+    let (settings, dp) = require_data_path(&cfg)?;
+    let exe_path = detect_server_exe(settings.game_exe_path.as_deref())
+        .ok_or_else(|| "VintagestoryServer.exe could not be found near your game installation.".to_string())?;
+    let srv_dp = default_server_data_path(&dp);
+    ensure_server_config_exists(&srv_dp, Some(&exe_path))?;
+    let mods = mods_dir(&dp);
+    state
+        .server
+        .start(&app, &exe_path, &srv_dp, Some(&mods), port, max_clients)
+}
+
+#[tauri::command]
+pub fn open_server_folder(app: AppHandle) -> Result<(), String> {
+    let cfg = config_dir(&app)?;
+    let (_, dp) = require_data_path(&cfg)?;
+    let srv_dp = default_server_data_path(&dp);
+    fs::create_dir_all(&srv_dp)
+        .map_err(|e| format!("Failed to create server directory: {e}"))?;
+    app.opener()
+        .open_path(srv_dp.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|e| format!("Failed to open server folder: {e}"))
+}
+
+#[tauri::command]
+pub fn export_server_bundle(
+    app: AppHandle,
+    profile_id: String,
+    dest_path: String,
+    as_folder: bool,
+    include_configs: bool,
+) -> Result<ServerBundleExportResult, String> {
+    let cfg = config_dir(&app)?;
+    let (_, dp) = require_data_path(&cfg)?;
+    let dest = PathBuf::from(&dest_path);
+    if as_folder {
+        export_server_bundle_folder(&cfg, &dp, &profile_id, &dest, include_configs)
+    } else {
+        export_server_bundle_zip(&cfg, &dp, &profile_id, &dest, include_configs)
+    }
 }
 
 #[tauri::command]

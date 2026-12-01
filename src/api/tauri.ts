@@ -26,6 +26,9 @@ import type {
   ModpackManifest,
   P2pStatus,
   ProfileSettings,
+  SavedServer,
+  SavedServerInput,
+  ServerBundleExportResult,
   ServerConfigSummary,
   ServerLogEvent,
   ServerStatus,
@@ -183,12 +186,14 @@ export const api = {
     profileName?: string | null;
     restoreConfigs: boolean;
     expectedManifestHash?: string | null;
+    reuseExistingProfile?: boolean;
   }) =>
     invoke<ModpackImportResult>('apply_modpack_import', {
       source: params.source,
       profileName: params.profileName ?? null,
       restoreConfigs: params.restoreConfigs,
       expectedManifestHash: params.expectedManifestHash ?? null,
+      reuseExistingProfile: params.reuseExistingProfile ?? false,
     }),
 
   // Multiplayer, P2P & Dedicated Server
@@ -227,6 +232,32 @@ export const api = {
     invoke<void>('send_server_command', { command }),
   onServerLog: (cb: (ev: ServerLogEvent) => void): Promise<UnlistenFn> =>
     listen<ServerLogEvent>('server-log', (event) => cb(event.payload)),
+
+  listSavedServers: () => invoke<SavedServer[]>('list_saved_servers'),
+  saveSavedServer: (input: SavedServerInput) =>
+    invoke<SavedServer[]>('save_saved_server', { input }),
+  deleteSavedServer: (serverId: string) =>
+    invoke<SavedServer[]>('delete_saved_server', { serverId }),
+  joinSavedServer: (serverId: string) =>
+    invoke<GameStatus>('join_saved_server', { serverId }),
+  restartDedicatedServer: (params: { port: number; maxClients: number }) =>
+    invoke<ServerStatus>('restart_dedicated_server', {
+      port: params.port,
+      maxClients: params.maxClients,
+    }),
+  openServerFolder: () => invoke<void>('open_server_folder'),
+  exportServerBundle: (params: {
+    profileId: string;
+    destPath: string;
+    asFolder: boolean;
+    includeConfigs: boolean;
+  }) =>
+    invoke<ServerBundleExportResult>('export_server_bundle', {
+      profileId: params.profileId,
+      destPath: params.destPath,
+      asFolder: params.asFolder,
+      includeConfigs: params.includeConfigs,
+    }),
 
   // Remote GitHub App Updates
   checkAppUpdate: (includeBeta?: boolean) =>

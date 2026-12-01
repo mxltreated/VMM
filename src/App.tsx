@@ -788,6 +788,10 @@ export function App() {
               activeProfile={
                 profiles.find((p) => p.id === settings.activeProfileId) ?? null
               }
+              profiles={profiles}
+              localMods={localMods}
+              gameStatus={gameStatus}
+              onProfileStateChanged={handleSnapshotRestoreCompleted}
               onError={(msg) => setBannerError(msg)}
             />
           )}
@@ -829,7 +833,7 @@ export function App() {
         </main>
 
         <footer className="h-7 shrink-0 border-t border-white/[0.04] bg-[#0e1015]/90 px-6 flex items-center justify-between text-[11px] text-zinc-600 select-none">
-          <span>Vintage Mod Manager (VMM) • v1.2.7</span>
+          <span>Vintage Mod Manager (VMM) • v1.3.0-beta.2</span>
           <span>Modpack Sharing &amp; Encrypted P2P Multiplayer</span>
         </footer>
       </div>
