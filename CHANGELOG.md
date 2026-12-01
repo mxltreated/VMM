@@ -2,6 +2,11 @@
 
 All notable changes to Vintage Mod Manager (VMM) will be documented in this file.
 
+## [1.3.0-beta.4] - 2026-12-01
+
+### Improved
+- **Multi-Mod Early Startup Hook Injection (`DOTNET_STARTUP_HOOKS`)**: Generalized VMM's game launcher to auto-discover multiple enabled bespoke startup-hook mods (supporting both **Vintage Loading Screen** and **True Borderless Fullscreen**, unpacked folders or `.zip` archives), stage their DLLs into `Cache/vmm-startup-hooks/`, and chain them together in `DOTNET_STARTUP_HOOKS` for Frame-1 activation before Vintage Story's main window opens.
+
 ## [1.3.0-beta.3] - 2026-11-30
 
 ### Improved
