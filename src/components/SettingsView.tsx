@@ -19,6 +19,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { api } from '../api/tauri';
+import { MarkdownNotes } from './MarkdownNotes';
 import { formatSnapshotBytes } from '../utils/snapshots';
 import { applyTheme, resolveThemeId, THEME_PRESETS } from '../utils/themes';
 import type { AppSettings, AppUpdateInfo, SnapshotStorageStats } from '../types';
@@ -656,8 +657,8 @@ export function SettingsView({
               )}
             </div>
             {appUpdateInfo.releaseNotes && (
-              <div className="text-[11px] text-zinc-400 whitespace-pre-wrap max-h-28 overflow-y-auto">
-                {appUpdateInfo.releaseNotes}
+              <div className="max-h-40 overflow-y-auto pt-1">
+                <MarkdownNotes content={appUpdateInfo.releaseNotes} compact />
               </div>
             )}
           </div>

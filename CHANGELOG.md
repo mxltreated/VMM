@@ -2,6 +2,11 @@
 
 All notable changes to Vintage Mod Manager (VMM) will be documented in this file.
 
+## [1.3.0-beta.3] - 2026-11-30
+
+### Improved
+- **Formatted Markdown Update Changelogs**: Rendered GitHub release notes with formatted headings, nested bullet/numbered lists, **bold**/italic emphasis, inline code pills, and clickable external links in both the **What's New** update modal and **Settings → VMM Updates**.
+
 ## [1.3.0-beta.2] - 2026-11-30
 
 ### Added

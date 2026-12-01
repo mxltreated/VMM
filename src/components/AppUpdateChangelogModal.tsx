@@ -1,5 +1,6 @@
 import { Download, ExternalLink, FileText, Loader2, X } from 'lucide-react';
 import { api } from '../api/tauri';
+import { MarkdownNotes } from './MarkdownNotes';
 import type { AppUpdateInfo } from '../types';
 
 interface AppUpdateChangelogModalProps {
@@ -51,9 +52,9 @@ export function AppUpdateChangelogModal({
 
         <div className="p-5 overflow-y-auto flex-1">
           {updateInfo.releaseNotes && updateInfo.releaseNotes.trim() ? (
-            <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-zinc-300 bg-[#0e1015] border border-white/[0.06] rounded-xl p-4">
-              {updateInfo.releaseNotes.trim()}
-            </pre>
+            <div className="bg-[#0e1015] border border-white/[0.06] rounded-xl p-4">
+              <MarkdownNotes content={updateInfo.releaseNotes.trim()} />
+            </div>
           ) : (
             <div className="text-xs text-zinc-400 bg-[#0e1015] border border-white/[0.06] rounded-xl p-4">
               No release notes were included for v{updateInfo.latestVersion}. You can view the release page on GitHub for details.
