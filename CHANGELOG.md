@@ -2,6 +2,12 @@
 
 All notable changes to Vintage Mod Manager (VMM) will be documented in this file.
 
+## [1.3.0] - 2026-12-03
+
+### Fixed
+- **Mod DB Detail Parsing (#17)**: Handled `null` values in `tags`, `modidstrs`, and `name` fields from the Mod DB API so viewing mod details no longer fails on mods with null tag entries.
+- **Exact Mod Versions in Shared Modpacks**: Modpack imports now always download and match the exact mod versions specified in the shared modpack manifest, even when mods are not explicitly pinned.
+
 ## [1.3.0-rc.1] - 2026-12-01
 
 ### Fixed

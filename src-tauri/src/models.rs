@@ -137,6 +137,23 @@ pub struct DownloadProgressEvent {
 
 // --- Mod DB API Models ---
 
+fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    T: Default + serde::Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::deserialize(deserializer)?;
+    Ok(opt.unwrap_or_default())
+}
+
+fn deserialize_string_vec_lenient<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::<Vec<Option<String>>>::deserialize(deserializer)?;
+    Ok(opt.unwrap_or_default().into_iter().flatten().collect())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModDbListResponse {
     pub statuscode: String,
@@ -153,9 +170,10 @@ pub struct ModDbSummary {
     pub follows: Option<i64>,
     pub trendingpoints: Option<i64>,
     pub comments: Option<i64>,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub name: String,
     pub summary: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_string_vec_lenient")]
     pub modidstrs: Vec<String>,
     pub author: Option<String>,
     pub urlalias: Option<String>,
@@ -163,7 +181,7 @@ pub struct ModDbSummary {
     #[serde(rename = "type")]
     pub mod_type: Option<String>,
     pub logo: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_string_vec_lenient")]
     pub tags: Vec<String>,
     pub lastreleased: Option<String>,
 }
@@ -179,6 +197,7 @@ pub struct ModDbDetailResponse {
 pub struct ModDbDetail {
     pub modid: i64,
     pub assetid: Option<i64>,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub name: String,
     pub text: Option<String>,
     pub author: Option<String>,
@@ -190,7 +209,7 @@ pub struct ModDbDetail {
     pub wikiurl: Option<String>,
     pub issuetrackerurl: Option<String>,
     pub side: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_string_vec_lenient")]
     pub tags: Vec<String>,
     #[serde(default)]
     pub releases: Vec<ModDbRelease>,
@@ -206,7 +225,7 @@ pub struct ModDbRelease {
     pub filename: Option<String>,
     pub fileid: Option<i64>,
     pub downloads: Option<i64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_string_vec_lenient")]
     pub tags: Vec<String>,
     pub modidstr: Option<String>,
     pub modversion: Option<String>,
@@ -676,4 +695,39 @@ pub struct SnapshotCloneResult {
     pub profile: ModProfile,
     pub cloned_snapshot: SnapshotSummary,
     pub restore_result: Option<SnapshotRestoreResult>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moddb_detail_deserializes_null_tags_and_null_strings() {
+        let json = r#"{
+            "statuscode": "200",
+            "mod": {
+                "modid": 123,
+                "name": null,
+                "tags": ["QoL", null, "Utility"],
+                "releases": [
+                    {
+                        "releaseid": 456,
+                        "tags": [null, "1.20.4"]
+                    },
+                    {
+                        "releaseid": 789,
+                        "tags": null
+                    }
+                ]
+            }
+        }"#;
+
+        let parsed: ModDbDetailResponse = serde_json::from_str(json).expect("should parse");
+        let detail = parsed.mod_detail.expect("should have mod_detail");
+        assert_eq!(detail.name, "");
+        assert_eq!(detail.tags, vec!["QoL", "Utility"]);
+        assert_eq!(detail.releases.len(), 2);
+        assert_eq!(detail.releases[0].tags, vec!["1.20.4"]);
+        assert!(detail.releases[1].tags.is_empty());
+    }
 }

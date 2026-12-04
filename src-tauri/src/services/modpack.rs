@@ -372,22 +372,20 @@ pub async fn load_manifest_from_source(source: &str) -> Result<(ModpackManifest,
 pub(crate) fn select_release<'a>(
     detail: &'a ModDbDetail,
     requested_version: Option<&str>,
-    pinned: bool,
+    _pinned: bool,
     game_version: Option<&str>,
 ) -> Option<&'a ModDbRelease> {
     if detail.releases.is_empty() {
         return None;
     }
 
-    if pinned {
-        if let Some(req) = requested_version {
-            if let Some(exact) = detail
-                .releases
-                .iter()
-                .find(|r| r.modversion.as_deref() == Some(req) && r.mainfile.is_some())
-            {
-                return Some(exact);
-            }
+    if let Some(req) = requested_version {
+        if let Some(exact) = detail
+            .releases
+            .iter()
+            .find(|r| r.modversion.as_deref() == Some(req) && r.mainfile.is_some())
+        {
+            return Some(exact);
         }
     }
 
@@ -421,8 +419,11 @@ pub async fn preview_modpack_import(
     for entry in &manifest.mods {
         let lower = entry.modid.to_lowercase();
         if let Some(local) = local_by_id.get(&lower) {
-            let version_matches = !entry.pinned
-                || entry.version.as_deref() == Some(local.version.as_str());
+            let version_matches = entry
+                .version
+                .as_deref()
+                .map(|req| req == local.version.as_str())
+                .unwrap_or(true);
             if version_matches {
                 items.push(ModpackImportItem {
                     modid: entry.modid.clone(),
@@ -796,5 +797,60 @@ mod tests {
         assert!(fs::read_to_string(cfg_dir.join("Existing.json"))
             .unwrap()
             .contains("\"old\": false"));
+    }
+
+    #[test]
+    fn select_release_prefers_exact_requested_version_even_when_unpinned() {
+        use crate::models::{ModDbDetail, ModDbRelease};
+
+        let detail = ModDbDetail {
+            modid: 1,
+            assetid: None,
+            name: "Test Mod".to_string(),
+            text: None,
+            author: None,
+            urlalias: None,
+            logofilename: None,
+            logofile: None,
+            homepageurl: None,
+            sourcecodeurl: None,
+            wikiurl: None,
+            issuetrackerurl: None,
+            side: None,
+            tags: vec![],
+            releases: vec![
+                ModDbRelease {
+                    releaseid: 2,
+                    mainfile: Some("https://mods.vintagestory.at/files/test-2.0.0.zip".to_string()),
+                    filename: Some("test-2.0.0.zip".to_string()),
+                    fileid: Some(2),
+                    downloads: None,
+                    tags: vec!["1.20.4".to_string()],
+                    modidstr: Some("testmod".to_string()),
+                    modversion: Some("2.0.0".to_string()),
+                    created: None,
+                    changelog: None,
+                },
+                ModDbRelease {
+                    releaseid: 1,
+                    mainfile: Some("https://mods.vintagestory.at/files/test-1.0.0.zip".to_string()),
+                    filename: Some("test-1.0.0.zip".to_string()),
+                    fileid: Some(1),
+                    downloads: None,
+                    tags: vec!["1.20.4".to_string()],
+                    modidstr: Some("testmod".to_string()),
+                    modversion: Some("1.0.0".to_string()),
+                    created: None,
+                    changelog: None,
+                },
+            ],
+            lastreleased: None,
+            downloads: None,
+            follows: None,
+        };
+
+        let selected = select_release(&detail, Some("1.0.0"), false, Some("1.20.4"))
+            .expect("should select release");
+        assert_eq!(selected.modversion.as_deref(), Some("1.0.0"));
     }
 }
