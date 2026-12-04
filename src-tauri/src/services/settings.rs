@@ -539,7 +539,8 @@ pub async fn download_and_launch_installer(
                         if entry.is_dir() || is_zip_symlink(entry.unix_mode()) {
                             continue;
                         }
-                        if entry.name().to_ascii_lowercase().ends_with(".exe") {
+                        let Ok(entry_name) = entry.name() else { continue };
+                        if entry_name.to_ascii_lowercase().ends_with(".exe") {
                             let bytes = read_bounded(
                                 &mut entry,
                                 MAX_UPDATE_BYTES,

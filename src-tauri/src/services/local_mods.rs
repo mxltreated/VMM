@@ -167,7 +167,8 @@ pub fn read_mod_zip(path: &Path, filename: String, enabled: bool) -> LocalMod {
             if entry.is_dir() || is_zip_symlink(entry.unix_mode()) {
                 continue;
             }
-            let lower = entry.name().to_ascii_lowercase();
+            let Ok(entry_name) = entry.name() else { continue };
+            let lower = entry_name.to_ascii_lowercase();
 
             if mod_info.is_none() && (lower == "modinfo.json" || lower.ends_with("/modinfo.json")) {
                 if let Ok(bytes) = read_bounded(&mut entry, MAX_MODINFO_BYTES, "modinfo.json") {
