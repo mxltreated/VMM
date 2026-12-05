@@ -71,3 +71,16 @@ All notable changes to Vintage Mod Manager (VMM) will be documented in this file
 
 ### Bug Fixes
 - Fixed compatibility issues with  9.x API in several core services (dependencies, launcher, local_mods, modpack, and settings).
+
+## [1.4.0] - 2026-12-04
+
+### 🚀 Performance
+- **Build System Upgrade:** Migrated from Vite 6 to **Vite 8** with **Rolldown** integration. Build times reduced by ~75% (from ~2s to ~380ms).
+
+### 📦 Dependencies
+- Upgraded  to .
+- Upgraded  to .
+- Removed redundant  (built-in types now used).
+
+### 🛠️ Maintenance
+- Cleaned up  directory and optimized build pipeline.
