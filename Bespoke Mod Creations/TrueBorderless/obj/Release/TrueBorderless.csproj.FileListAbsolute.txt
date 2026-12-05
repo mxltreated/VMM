@@ -1,0 +1,15 @@
+A:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\TrueBorderless\bin\Release\modinfo.json
+A:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\TrueBorderless\bin\Release\assets\trueborderless\lang\en.json
+A:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\TrueBorderless\bin\Release\TrueBorderless.deps.json
+A:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\TrueBorderless\bin\Release\TrueBorderless.dll
+A:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\TrueBorderless\bin\Release\TrueBorderless.pdb
+A:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\TrueBorderless\obj\Release\TrueBorderless.csproj.AssemblyReference.cache
+A:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\TrueBorderless\obj\Release\TrueBorderless.GeneratedMSBuildEditorConfig.editorconfig
+A:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\TrueBorderless\obj\Release\TrueBorderless.AssemblyInfoInputs.cache
+A:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\TrueBorderless\obj\Release\TrueBorderless.AssemblyInfo.cs
+A:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\TrueBorderless\obj\Release\TrueBorderless.csproj.CoreCompileInputs.cache
+A:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\TrueBorderless\obj\Release\TrueBorderless.sourcelink.json
+A:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\TrueBorderless\obj\Release\TrueBorderless.dll
+A:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\TrueBorderless\obj\Release\refint\TrueBorderless.dll
+A:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\TrueBorderless\obj\Release\TrueBorderless.pdb
+A:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\TrueBorderless\obj\Release\ref\TrueBorderless.dll

@@ -1,0 +1,16 @@
+a:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\VintageLoadingScreen\obj\Release\VintageLoadingScreen.csproj.AssemblyReference.cache
+a:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\VintageLoadingScreen\obj\Release\VintageLoadingScreen.GeneratedMSBuildEditorConfig.editorconfig
+a:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\VintageLoadingScreen\obj\Release\VintageLoadingScreen.AssemblyInfoInputs.cache
+a:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\VintageLoadingScreen\obj\Release\VintageLoadingScreen.AssemblyInfo.cs
+a:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\VintageLoadingScreen\obj\Release\VintageLoadingScreen.csproj.CoreCompileInputs.cache
+a:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\VintageLoadingScreen\obj\Release\VintageLoadingScreen.sourcelink.json
+a:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\VintageLoadingScreen\bin\Release\modinfo.json
+a:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\VintageLoadingScreen\bin\Release\assets\vintageloadingscreen\config\tips.json
+a:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\VintageLoadingScreen\bin\Release\assets\vintageloadingscreen\lang\en.json
+a:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\VintageLoadingScreen\bin\Release\VintageLoadingScreen.deps.json
+a:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\VintageLoadingScreen\bin\Release\VintageLoadingScreen.dll
+a:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\VintageLoadingScreen\bin\Release\VintageLoadingScreen.pdb
+a:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\VintageLoadingScreen\obj\Release\VintageLoadingScreen.dll
+a:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\VintageLoadingScreen\obj\Release\refint\VintageLoadingScreen.dll
+a:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\VintageLoadingScreen\obj\Release\VintageLoadingScreen.pdb
+a:\AI Applications\Vintage Story Mod Manager\Bespoke Mod Creations\VintageLoadingScreen\obj\Release\ref\VintageLoadingScreen.dll

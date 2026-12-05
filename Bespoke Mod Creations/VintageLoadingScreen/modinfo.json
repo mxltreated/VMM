@@ -1,0 +1,16 @@
+{
+  "type": "code",
+  "modid": "vintageloadingscreen",
+  "name": "Vintage Loading Screen",
+  "authors": [
+    "Bespoke Mod Creations"
+  ],
+  "description": "Replaces the plain connection dialog with an atmospheric, informative loading screen featuring live multi-stage progress tracking, world & server details, rotating survival tips & lore, custom background support, and a toggleable log drawer.",
+  "version": "1.0.0",
+  "side": "Client",
+  "requiredOnClient": true,
+  "requiredOnServer": false,
+  "dependencies": {
+    "game": "1.22.0"
+  }
+}

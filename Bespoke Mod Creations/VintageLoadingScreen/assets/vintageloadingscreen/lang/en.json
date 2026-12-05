@@ -1,0 +1,14 @@
+{
+  "vintageloadingscreen:mode-singleplayer": "SINGLEPLAYER",
+  "vintageloadingscreen:mode-multiplayer": "MULTIPLAYER",
+  "vintageloadingscreen:stage-connect": "Establishing Connection",
+  "vintageloadingscreen:stage-server": "Synchronizing World State",
+  "vintageloadingscreen:stage-assets": "Loading Mods & Assets",
+  "vintageloadingscreen:stage-shapes": "Compiling Shapes & Color Maps",
+  "vintageloadingscreen:stage-blocks": "Building Block & Texture Atlas",
+  "vintageloadingscreen:stage-world": "Entering the World",
+  "vintageloadingscreen:btn-cancel": "Cancel",
+  "vintageloadingscreen:btn-logs-show": "Show Logs",
+  "vintageloadingscreen:btn-logs-hide": "Hide Logs",
+  "vintageloadingscreen:btn-next-tip": "Next Tip"
+}

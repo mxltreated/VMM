@@ -1,0 +1,16 @@
+{
+  "type": "code",
+  "modid": "trueborderless",
+  "name": "True Borderless Fullscreen",
+  "authors": [
+    "VMM Bespoke"
+  ],
+  "description": "Adds a Borderless Fullscreen option to the Window Mode dropdown that expands the undecorated window across the full active monitor (including over the taskbar) with multi-monitor support.",
+  "version": "1.0.0",
+  "side": "Client",
+  "requiredOnClient": true,
+  "requiredOnServer": false,
+  "dependencies": {
+    "game": "1.20.0"
+  }
+}

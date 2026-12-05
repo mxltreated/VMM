@@ -1,0 +1,20 @@
+[
+  { "category": "SURVIVAL", "text": "Knap flint or basalt into spearheads and knife blades on your very first day—spears can be thrown for high burst damage or used to keep wolves at a safe distance." },
+  { "category": "SURVIVAL", "text": "Cold rain and wet clothing drain body warmth rapidly. Carry dry firewood or seek shelter in a dirt hut before nightfall." },
+  { "category": "SURVIVAL", "text": "Reed chests and clay storage vessels slow down food spoilage, especially when placed inside a sealed cellar built from stone or soil." },
+  { "category": "SURVIVAL", "text": "Press Shift+H with a block or item in hand—or hover and press H—to open the Survival Handbook and trace any crafting recipe or resource." },
+  { "category": "METALLURGY", "text": "Keep an eye out for loose copper nuggets on the surface; they almost always mark a native copper deposit directly beneath the soil." },
+  { "category": "METALLURGY", "text": "Charcoal burns hotter than firewood and is essential for smelting copper and bronze in a crucible. Build a sealed charcoal pit early." },
+  { "category": "METALLURGY", "text": "Adding a small amount of tin, bismuth, or zinc to copper creates bronze—dramatically increasing tool durability and unlocking iron prospecting." },
+  { "category": "METALLURGY", "text": "Use a prospecting pick in Density Search mode to map ore probabilities across chunks before digging deep vertical shafts." },
+  { "category": "AGRICULTURE", "text": "Different crops consume N, P, or K nutrients from farmland. Rotating grains, vegetables, and flax keeps soil fertility high without waiting." },
+  { "category": "AGRICULTURE", "text": "Plant berry bushes near your homestead—they regrow every season and provide quick nutrition and wine-making ingredients." },
+  { "category": "CRAFTING", "text": "Clay forming lets you shape bowls, crocks, jugs, and crucibles. Sealed crocks filled with hearty meals can last through an entire winter." },
+  { "category": "CRAFTING", "text": "Pit kilns require dry grass, sticks, and firewood—keep a stone perimeter or clear nearby brush so the fire doesn't spread." },
+  { "category": "EXPLORATION", "text": "Mark ore finds, traders, and ruins on your map immediately. Traders stock rare gear, schematics, and seeds you may not find nearby." },
+  { "category": "EXPLORATION", "text": "Bring rope ladders and torches when descending into caves; temporal stability drops faster in deep caverns." },
+  { "category": "TEMPORAL", "text": "Watch your temporal gear at the bottom of the screen. If it spins counter-clockwise and drains, you are in a temporally unstable area." },
+  { "category": "TEMPORAL", "text": "Temporal storms warp reality and spawn drifters even in lit spaces. Stockpile food, seal your doors, and wait out the storm—or hunt for Jonas parts." },
+  { "category": "LORE", "text": "Rust-stained ruins and shattered clockwork beneath the earth whisper of an age when machines bent time itself." },
+  { "category": "LORE", "text": "Seraphs awaken with fragments of forgotten craft—each ruin and resonance archive pieces together what befell the world." }
+]
