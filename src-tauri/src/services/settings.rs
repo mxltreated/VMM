@@ -5,7 +5,7 @@ use crate::services::security::{
     validate_https_url, write_file_atomic,
 };
 use futures_util::StreamExt;
-use rand::RngCore;
+use rand::prelude::*;
 use semver::Version;
 use serde_json::Value;
 use sha2::{Digest, Sha256};

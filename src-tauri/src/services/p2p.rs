@@ -1,7 +1,7 @@
 use crate::models::P2pStatus;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use iroh::{endpoint::presets, Endpoint, EndpointAddr};
-use rand::RngCore;
+use rand::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

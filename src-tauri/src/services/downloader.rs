@@ -5,7 +5,7 @@ use crate::services::security::{
     is_allowed_moddb_host, validate_mod_filename, validate_moddb_download_url,
 };
 use futures_util::StreamExt;
-use rand::RngCore;
+use rand::prelude::*;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;

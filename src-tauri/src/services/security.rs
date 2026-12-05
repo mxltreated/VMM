@@ -1,4 +1,4 @@
-use rand::RngCore;
+use rand::prelude::*;
 use reqwest::redirect::Policy;
 use reqwest::Client;
 use sha2::{Digest, Sha256};

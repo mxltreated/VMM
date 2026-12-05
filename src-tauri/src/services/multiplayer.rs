@@ -3,7 +3,7 @@ use crate::services::launcher::GameLauncher;
 use crate::services::security::{
     is_private_or_loopback_host, validate_https_url, write_file_atomic,
 };
-use rand::RngCore;
+use rand::prelude::*;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};

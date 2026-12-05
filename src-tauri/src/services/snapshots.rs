@@ -10,7 +10,7 @@ use crate::services::profiles::{create_profile, load_profiles, save_profiles};
 use crate::services::security::{
     ensure_no_symlink_escape, is_windows_reserved_name, validate_mod_filename, write_file_atomic,
 };
-use rand::RngCore;
+use rand::prelude::*;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
