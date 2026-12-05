@@ -1,0 +1,65 @@
+# Changelog
+
+All notable changes to Vintage Mod Manager (VMM) will be documented in this file.
+
+## [1.3.0] - 2026-12-03
+
+### Fixed
+- **Mod DB Detail Parsing (#17)**: Handled `null` values in `tags`, `modidstrs`, and `name` fields from the Mod DB API so viewing mod details no longer fails on mods with null tag entries.
+- **Exact Mod Versions in Shared Modpacks**: Modpack imports now always download and match the exact mod versions specified in the shared modpack manifest, even when mods are not explicitly pinned.
+
+## [1.3.0-rc.1] - 2026-12-01
+
+### Fixed
+- **Lenient `modinfo.json` Parsing & Mod Version Detection (#16)**: Matched Vintage Story's lenient JSON handling when scanning mod `.zip` archives and checking Mod DB dependencies—supporting case-insensitive JSON keys (`Version`, `ModID`, `Name`, etc.), trailing commas, comments, UTF-8/UTF-16 BOMs, unescaped control characters, and case-insensitive/backslash zip paths. Mods such as *Electrical Progressive*, *Genelib*, *Chiseled Block Retention*, *Plains and Valleys*, and *Material Needs* now display their actual installed versions, resolve cleanly on Mod DB, and no longer show false update prompts.
+
+## [1.3.0-beta.4] - 2026-12-01
+
+### Improved
+- **Multi-Mod Early Startup Hook Injection (`DOTNET_STARTUP_HOOKS`)**: Generalized VMM's game launcher to auto-discover multiple enabled bespoke startup-hook mods (supporting both **Vintage Loading Screen** and **True Borderless Fullscreen**, unpacked folders or `.zip` archives), stage their DLLs into `Cache/vmm-startup-hooks/`, and chain them together in `DOTNET_STARTUP_HOOKS` for Frame-1 activation before Vintage Story's main window opens.
+
+## [1.3.0-beta.3] - 2026-11-30
+
+### Improved
+- **Formatted Markdown Update Changelogs**: Rendered GitHub release notes with formatted headings, nested bullet/numbered lists, **bold**/italic emphasis, inline code pills, and clickable external links in both the **What's New** update modal and **Settings → VMM Updates**.
+
+## [1.3.0-beta.2] - 2026-11-30
+
+### Added
+- **3-Tab Multiplayer Hub (`Servers`, `P2P Co-op`, `Dedicated Server`)**: Reorganized Multiplayer into dedicated tabs with live active-status and online-player indicator pills.
+- **Saved Servers & Profile-Linked Direct Join**: Bookmark servers with linked VMM profiles and optional modpack sync URL/`vmm1:` codes, launch with 1-click **Switch & Play** or **Sync Pack**, and connect/bookmark from the **Direct Connect** bar.
+- **Smart P2P Invite Sync**: Paste a host's Full Invite (`vmm-p2p:` + `vmm1:`) to preview missing mods and **Sync Mods & Connect** into a reused `<PackName> (Co-op)` profile in one step.
+- **Dedicated Server Admin & Live Players**: Live online-player tracking parsed from server logs, clickable player chips, quick admin controls (**Save World**, **List Players**, **Set Day**, **Op**, **Whitelist**, **Kick**), **Restart Server**, and **Open Server Folder**.
+- **External Server Mod Bundle Exporter**: Audits Universal/Server/Client-only mods and exports server-compatible mods (plus optional `ModConfig/` files and `server-modlist.txt`) as a `.zip` or directly into a target server folder.
+
+## [1.3.0-beta.1] - 2026-11-30
+
+### Added
+- **Opt-In Beta Release Channel**: Added an **Opt in to Beta Releases** toggle in Settings (`VMM Updates`) so users can opt into GitHub Prerelease builds with SemVer-ordered update checks, `BETA` badges across the update banner, Settings card, and changelog modal, and one-click `Update & Restart` support.
+- **Profile Snapshots & Rollback**: Added offline deduplicated profile snapshots (manual and automatic before Update All, Modpack Import/Sync, and Rollback) with retention settings, preview/restore modal, and snapshot cloning/export.
+
+## [1.2.7] - 2026-11-30
+
+### Added
+- **Opt-In Beta Release Channel**: Added an **Opt in to Beta Releases** toggle in Settings (`VMM Updates`) so users on stable releases can opt into GitHub Prerelease builds with SemVer-ordered update checks, `BETA` badges, and one-click `Update & Restart` support.
+- **Profile Snapshots & Rollback**: Added offline deduplicated profile snapshots (manual and automatic before Update All, Modpack Import/Sync, and Rollback) with retention settings, preview/restore modal, and snapshot cloning/export.
+
+## [1.2.6] - 2026-11-30
+
+### Fixed
+- **Preserved remaining mod updates after updating a mod (#15)**: Cached checked mod-update metadata in the Rust backend across `list_local_mods` rescans and recomputed `updateAvailable` against each mod's current on-disk version, so updating, toggling, or refreshing a single mod no longer clears remaining updates in the Updates tab.
+
+### Added
+- **Update All button with bulk-update safety confirmation**: Added an **Update All** button in the Installed Mods toolbar with a hover warning tooltip and click-to-confirm popover warning that updating many mods at once can introduce version mismatches or break a modpack.
+- **Animated mod update confirmation**: Updating a mod now transitions smoothly through `Update to vX.X.X` → `Updating...` → green `Updated` in both the changelog modal and mod row badges.
+- **Priority sorting in All view**: Mods with available updates are pinned alphabetically to the top of the **All** filter, followed alphabetically by the rest of your installed mods.
+
+## [1.2.5] - 2026-11-21
+
+### Added
+- **Smart fuzzy & relevance-ranked search**: Local Rust search engine and frontend scorer supporting normalized/compact text, CamelCase/acronym splitting, out-of-order tokens, and typo tolerance.
+- **Clickable installed mods**: Click any installed mod to open `ModDetailDrawer` with its Mod DB page, releases, and dependencies.
+- **Game Logs & Crash Assistant**: New Logs tab with category/severity/text filtering, 4 MB tail reading, draggable splitter, and automatic crash/error suspect attribution with one-click Disable/View actions.
+- **5 Vintage Story-inspired themes**: Forge Ember, Temporal Rift, Seraph Light, Rustworks, and Redwood Forest with live preview/switching in Settings and Onboarding.
+- **App update changelogs & refreshed onboarding**: Added in-app changelog modal from the update banner and updated onboarding highlights.
+- **Developer Mode**: Click the Settings nav button 9 times to unlock internal developer tools.

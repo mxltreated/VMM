@@ -235,10 +235,65 @@ pub fn snapshot_profile_versions(
     let mut pinned = HashMap::new();
     for m in local_mods {
         if enabled_set.contains(&m.modid.to_lowercase()) {
-            pinned.insert(m.modid, m.version);
+            pinned.insert(m.modid.to_lowercase(), m.version);
         }
     }
     target.settings.pinned_mod_versions = pinned;
+    save_profiles(config_dir, &profiles)?;
+    Ok(profiles)
+}
+
+pub fn set_profile_mod_pin(
+    config_dir: &Path,
+    data_path: Option<&Path>,
+    profile_id: &str,
+    modid: &str,
+    version: Option<String>,
+) -> Result<Vec<ModProfile>, String> {
+    let trimmed_modid = modid.trim();
+    if trimmed_modid.is_empty() {
+        return Err("Mod ID cannot be empty".to_string());
+    }
+    if profile_id == "vanilla" {
+        return Err("Cannot pin mod versions in the built-in Vanilla profile".to_string());
+    }
+
+    let mut profiles = load_profiles(config_dir, data_path)?;
+    let target = profiles
+        .iter_mut()
+        .find(|p| p.id == profile_id)
+        .ok_or_else(|| format!("Profile '{profile_id}' not found"))?;
+
+    target
+        .settings
+        .pinned_mod_versions
+        .retain(|k, _| !k.eq_ignore_ascii_case(trimmed_modid));
+
+    if let Some(ver) = version {
+        let trimmed_ver = ver.trim();
+        if !trimmed_ver.is_empty() {
+            target
+                .settings
+                .pinned_mod_versions
+                .insert(trimmed_modid.to_lowercase(), trimmed_ver.to_string());
+        }
+    }
+
+    save_profiles(config_dir, &profiles)?;
+    Ok(profiles)
+}
+
+pub fn clear_profile_mod_pins(
+    config_dir: &Path,
+    data_path: Option<&Path>,
+    profile_id: &str,
+) -> Result<Vec<ModProfile>, String> {
+    let mut profiles = load_profiles(config_dir, data_path)?;
+    let target = profiles
+        .iter_mut()
+        .find(|p| p.id == profile_id)
+        .ok_or_else(|| format!("Profile '{profile_id}' not found"))?;
+    target.settings.pinned_mod_versions.clear();
     save_profiles(config_dir, &profiles)?;
     Ok(profiles)
 }
@@ -284,5 +339,84 @@ mod tests {
         switch_profile(cfg.path(), data.path(), "default").unwrap();
         let after_default = scan_local_mods(data.path()).unwrap();
         assert!(after_default.iter().all(|m| m.enabled));
+    }
+
+    #[test]
+    fn test_pin_repin_unpin_and_clear_mod_versions() {
+        let cfg = tempdir().unwrap();
+        let data = tempdir().unwrap();
+        let mods_path = mods_dir(data.path());
+        fs::create_dir_all(&mods_path).unwrap();
+        write_dummy_mod(&mods_path, "a.zip", "ModA");
+
+        load_profiles(cfg.path(), Some(data.path())).unwrap();
+
+        // Vanilla profile rejects pinning
+        assert!(set_profile_mod_pin(
+            cfg.path(),
+            Some(data.path()),
+            "vanilla",
+            "ModA",
+            Some("1.0.0".into())
+        )
+        .is_err());
+
+        // Pin ModA -> stored normalized as lowercase
+        let list = set_profile_mod_pin(
+            cfg.path(),
+            Some(data.path()),
+            "default",
+            "ModA",
+            Some("1.0.0".into()),
+        )
+        .unwrap();
+        let def = list.iter().find(|p| p.id == "default").unwrap();
+        assert_eq!(
+            def.settings.pinned_mod_versions.get("moda").map(|s| s.as_str()),
+            Some("1.0.0")
+        );
+
+        // Re-pin case-insensitively replaces existing key without duplicates
+        let list = set_profile_mod_pin(
+            cfg.path(),
+            Some(data.path()),
+            "default",
+            "MODA",
+            Some("1.2.0".into()),
+        )
+        .unwrap();
+        let def = list.iter().find(|p| p.id == "default").unwrap();
+        assert_eq!(def.settings.pinned_mod_versions.len(), 1);
+        assert_eq!(
+            def.settings.pinned_mod_versions.get("moda").map(|s| s.as_str()),
+            Some("1.2.0")
+        );
+
+        // Unpin via None
+        let list = set_profile_mod_pin(cfg.path(), Some(data.path()), "default", "ModA", None)
+            .unwrap();
+        let def = list.iter().find(|p| p.id == "default").unwrap();
+        assert!(def.settings.pinned_mod_versions.is_empty());
+
+        // Pin two and clear all
+        set_profile_mod_pin(
+            cfg.path(),
+            Some(data.path()),
+            "default",
+            "moda",
+            Some("1.0.0".into()),
+        )
+        .unwrap();
+        set_profile_mod_pin(
+            cfg.path(),
+            Some(data.path()),
+            "default",
+            "modb",
+            Some("2.0.0".into()),
+        )
+        .unwrap();
+        let cleared = clear_profile_mod_pins(cfg.path(), Some(data.path()), "default").unwrap();
+        let def = cleared.iter().find(|p| p.id == "default").unwrap();
+        assert!(def.settings.pinned_mod_versions.is_empty());
     }
 }

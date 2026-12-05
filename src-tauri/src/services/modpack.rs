@@ -68,7 +68,12 @@ pub fn build_manifest_from_profile(
     let mut mods = Vec::new();
     for modid in &profile.enabled_modids {
         let lower = modid.to_lowercase();
-        let pinned_ver = profile.settings.pinned_mod_versions.get(&lower).cloned();
+        let pinned_ver = profile
+            .settings
+            .pinned_mod_versions
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(&lower))
+            .map(|(_, v)| v.clone());
         if let Some(local) = local_by_id.get(&lower) {
             mods.push(ModpackModEntry {
                 modid: local.modid.clone(),
@@ -370,22 +375,20 @@ pub async fn load_manifest_from_source(source: &str) -> Result<(ModpackManifest,
 pub(crate) fn select_release<'a>(
     detail: &'a ModDbDetail,
     requested_version: Option<&str>,
-    pinned: bool,
+    _pinned: bool,
     game_version: Option<&str>,
 ) -> Option<&'a ModDbRelease> {
     if detail.releases.is_empty() {
         return None;
     }
 
-    if pinned {
-        if let Some(req) = requested_version {
-            if let Some(exact) = detail
-                .releases
-                .iter()
-                .find(|r| r.modversion.as_deref() == Some(req) && r.mainfile.is_some())
-            {
-                return Some(exact);
-            }
+    if let Some(req) = requested_version {
+        if let Some(exact) = detail
+            .releases
+            .iter()
+            .find(|r| r.modversion.as_deref() == Some(req) && r.mainfile.is_some())
+        {
+            return Some(exact);
         }
     }
 
@@ -419,8 +422,11 @@ pub async fn preview_modpack_import(
     for entry in &manifest.mods {
         let lower = entry.modid.to_lowercase();
         if let Some(local) = local_by_id.get(&lower) {
-            let version_matches = !entry.pinned
-                || entry.version.as_deref() == Some(local.version.as_str());
+            let version_matches = entry
+                .version
+                .as_deref()
+                .map(|req| req == local.version.as_str())
+                .unwrap_or(true);
             if version_matches {
                 items.push(ModpackImportItem {
                     modid: entry.modid.clone(),
@@ -495,6 +501,7 @@ pub async fn apply_modpack_import(
     profile_name: Option<String>,
     restore_configs: bool,
     expected_manifest_hash: Option<&str>,
+    reuse_existing_profile: bool,
 ) -> Result<ModpackImportResult, String> {
     let preview = preview_modpack_import(source, moddb, data_path).await?;
     if let Some(expected) = expected_manifest_hash {
@@ -550,15 +557,31 @@ pub async fn apply_modpack_import(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| preview.manifest.name.clone());
 
-    let new_profile = create_profile(config_dir, Some(data_path), target_name, false)?;
     let mut profiles = load_profiles(config_dir, Some(data_path))?;
+    let target_id = if reuse_existing_profile {
+        if let Some(existing) = profiles
+            .iter()
+            .find(|p| !p.is_builtin && p.name.eq_ignore_ascii_case(&target_name))
+        {
+            existing.id.clone()
+        } else {
+            let created = create_profile(config_dir, Some(data_path), target_name, false)?;
+            profiles = load_profiles(config_dir, Some(data_path))?;
+            created.id
+        }
+    } else {
+        let created = create_profile(config_dir, Some(data_path), target_name, false)?;
+        profiles = load_profiles(config_dir, Some(data_path))?;
+        created.id
+    };
+
     let mut deduped = HashSet::new();
     let unique_enabled: Vec<String> = enabled_modids
         .into_iter()
         .filter(|id| deduped.insert(id.to_lowercase()))
         .collect();
 
-    if let Some(p) = profiles.iter_mut().find(|p| p.id == new_profile.id) {
+    if let Some(p) = profiles.iter_mut().find(|p| p.id == target_id) {
         p.enabled_modids = unique_enabled;
         p.settings.game_version = preview.manifest.game_version.clone();
         p.settings.notes = preview.manifest.description.clone();
@@ -569,7 +592,7 @@ pub async fn apply_modpack_import(
         }
     }
     save_profiles(config_dir, &profiles)?;
-    let switched = switch_profile(config_dir, data_path, &new_profile.id)?;
+    let switched = switch_profile(config_dir, data_path, &target_id)?;
 
     Ok(ModpackImportResult {
         profile: switched,
@@ -781,5 +804,60 @@ mod tests {
         assert!(fs::read_to_string(cfg_dir.join("Existing.json"))
             .unwrap()
             .contains("\"old\": false"));
+    }
+
+    #[test]
+    fn select_release_prefers_exact_requested_version_even_when_unpinned() {
+        use crate::models::{ModDbDetail, ModDbRelease};
+
+        let detail = ModDbDetail {
+            modid: 1,
+            assetid: None,
+            name: "Test Mod".to_string(),
+            text: None,
+            author: None,
+            urlalias: None,
+            logofilename: None,
+            logofile: None,
+            homepageurl: None,
+            sourcecodeurl: None,
+            wikiurl: None,
+            issuetrackerurl: None,
+            side: None,
+            tags: vec![],
+            releases: vec![
+                ModDbRelease {
+                    releaseid: 2,
+                    mainfile: Some("https://mods.vintagestory.at/files/test-2.0.0.zip".to_string()),
+                    filename: Some("test-2.0.0.zip".to_string()),
+                    fileid: Some(2),
+                    downloads: None,
+                    tags: vec!["1.20.4".to_string()],
+                    modidstr: Some("testmod".to_string()),
+                    modversion: Some("2.0.0".to_string()),
+                    created: None,
+                    changelog: None,
+                },
+                ModDbRelease {
+                    releaseid: 1,
+                    mainfile: Some("https://mods.vintagestory.at/files/test-1.0.0.zip".to_string()),
+                    filename: Some("test-1.0.0.zip".to_string()),
+                    fileid: Some(1),
+                    downloads: None,
+                    tags: vec!["1.20.4".to_string()],
+                    modidstr: Some("testmod".to_string()),
+                    modversion: Some("1.0.0".to_string()),
+                    created: None,
+                    changelog: None,
+                },
+            ],
+            lastreleased: None,
+            downloads: None,
+            follows: None,
+        };
+
+        let selected = select_release(&detail, Some("1.0.0"), false, Some("1.20.4"))
+            .expect("should select release");
+        assert_eq!(selected.modversion.as_deref(), Some("1.0.0"));
     }
 }

@@ -13,8 +13,11 @@ export interface AppSettings {
   onboardingCompleted: boolean;
   launchArgs: string | null;
   autoCheckUpdates: boolean;
+  includeBetaUpdates?: boolean;
   githubRepo?: string | null;
   theme?: string | null;
+  autoSnapshotsEnabled?: boolean;
+  maxAutoSnapshotsPerProfile?: number;
 }
 
 export interface DetectedPaths {
@@ -223,6 +226,7 @@ export interface ServerStatus {
   port: number;
   exePath: string | null;
   dataPath: string | null;
+  onlinePlayers?: string[];
 }
 
 export interface ServerLogEvent {
@@ -230,10 +234,38 @@ export interface ServerLogEvent {
   isError: boolean;
 }
 
+export interface SavedServer {
+  id: string;
+  name: string;
+  address: string;
+  linkedProfileId: string | null;
+  modpackUrl: string | null;
+  notes: string | null;
+  lastPlayedUnix: number | null;
+}
+
+export interface SavedServerInput {
+  id?: string | null;
+  name: string;
+  address: string;
+  linkedProfileId?: string | null;
+  modpackUrl?: string | null;
+  notes?: string | null;
+}
+
+export interface ServerBundleExportResult {
+  destPath: string;
+  includedMods: string[];
+  skippedClientMods: string[];
+  includedConfigs: number;
+  totalBytes: number;
+}
+
 export interface AppUpdateInfo {
   currentVersion: string;
   latestVersion: string;
   updateAvailable: boolean;
+  isPrerelease?: boolean;
   releaseNotes: string | null;
   htmlUrl: string;
   downloadUrl: string | null;
@@ -331,4 +363,84 @@ export interface CrashAnalysisReport {
   analyzedFiles: string[];
   suspects: CrashSuspect[];
   recommendations: string[];
+}
+
+export type SnapshotTrigger =
+  | 'manual'
+  | 'auto_update_all'
+  | 'auto_modpack_import'
+  | 'auto_pre_rollback'
+  | 'cloned'
+  | string;
+
+export interface SnapshotSummary {
+  id: string;
+  profileId: string;
+  profileName: string;
+  label: string;
+  note: string | null;
+  trigger: SnapshotTrigger;
+  createdAtUnix: number;
+  gameVersion: string | null;
+  modCount: number;
+  configCount: number;
+  totalModBytes: number;
+}
+
+export interface SnapshotStorageStats {
+  totalSnapshots: number;
+  manualSnapshots: number;
+  autoSnapshots: number;
+  totalBlobs: number;
+  totalDiskBytes: number;
+  perProfileCounts: Record<string, number>;
+}
+
+export interface SnapshotListResponse {
+  snapshots: SnapshotSummary[];
+  stats: SnapshotStorageStats;
+}
+
+export interface SnapshotModSimple {
+  modid: string;
+  name: string;
+  version: string;
+  filename: string;
+}
+
+export interface SnapshotModVersionChange {
+  modid: string;
+  name: string;
+  currentVersion: string;
+  snapshotVersion: string;
+  currentFilename: string;
+  snapshotFilename: string;
+}
+
+export interface SnapshotRestorePreview {
+  snapshot: SnapshotSummary;
+  targetProfileId: string;
+  targetProfileName: string;
+  willSwitchProfile: boolean;
+  modsToRestore: SnapshotModSimple[];
+  modsToChangeVersion: SnapshotModVersionChange[];
+  modsToEnable: SnapshotModSimple[];
+  modsToDisable: SnapshotModSimple[];
+  configsChanged: string[];
+  configsUnchangedCount: number;
+  missingBlobs: string[];
+}
+
+export interface SnapshotRestoreResult {
+  restoredProfile: ModProfile;
+  safetySnapshot: SnapshotSummary | null;
+  restoredModsCount: number;
+  disabledExtraModsCount: number;
+  restoredConfigsCount: number;
+}
+
+export interface SnapshotCloneResult {
+  profile: ModProfile;
+  clonedSnapshot: SnapshotSummary;
+  restoreResult: SnapshotRestoreResult | null;
 }

@@ -1,24 +1,54 @@
-import { useEffect, useState } from 'react';
-import { ArrowUpCircle, FileText, Loader2, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowUpCircle,
+  CheckCircle2,
+  FileText,
+  Loader2,
+  Pin,
+  X,
+} from 'lucide-react';
 import { api } from '../api/tauri';
 import { htmlToPlainText } from '../utils/sanitize';
 import type { LocalMod, ModDbRelease } from '../types';
 
+export interface ModUpdateConfirmOptions {
+  pinAction?: 'repin' | 'unpin';
+}
+
 interface ModUpdateChangelogModalProps {
   mod: LocalMod;
+  pinnedVersion?: string | null;
+  activeProfileName?: string;
   onClose: () => void;
-  onConfirmUpdate: (mod: LocalMod) => Promise<void>;
+  onConfirmUpdate: (mod: LocalMod, options?: ModUpdateConfirmOptions) => Promise<boolean>;
 }
 
 export function ModUpdateChangelogModal({
   mod,
+  pinnedVersion = null,
+  activeProfileName,
   onClose,
   onConfirmUpdate,
 }: ModUpdateChangelogModalProps) {
   const [releases, setReleases] = useState<ModDbRelease[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [updating, setUpdating] = useState(false);
+  const [updatePhase, setUpdatePhase] = useState<'idle' | 'updating' | 'updated'>('idle');
+  const [repinAfterUpdate, setRepinAfterUpdate] = useState(true);
+  const closeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setRepinAfterUpdate(true);
+  }, [mod.modid]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -49,13 +79,38 @@ export function ModUpdateChangelogModal({
     };
   }, [mod.modid, mod.version]);
 
+  const handleClose = () => {
+    if (updatePhase === 'updating') return;
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    onClose();
+  };
+
+  const isPinned = Boolean(pinnedVersion);
+
   const handleConfirm = async () => {
-    setUpdating(true);
+    if (updatePhase !== 'idle') return;
+    setUpdatePhase('updating');
     try {
-      await onConfirmUpdate(mod);
+      const ok = await onConfirmUpdate(
+        mod,
+        isPinned ? { pinAction: repinAfterUpdate ? 'repin' : 'unpin' } : undefined
+      );
+      if (!ok) {
+        setUpdatePhase('idle');
+        onClose();
+        return;
+      }
+      setUpdatePhase('updated');
+      closeTimerRef.current = window.setTimeout(() => {
+        closeTimerRef.current = null;
+        onClose();
+      }, 900);
+    } catch {
+      setUpdatePhase('idle');
       onClose();
-    } finally {
-      setUpdating(false);
     }
   };
 
@@ -75,14 +130,45 @@ export function ModUpdateChangelogModal({
             </div>
           </div>
           <button
-            onClick={onClose}
-            className="text-zinc-500 hover:text-zinc-200 cursor-pointer"
+            onClick={handleClose}
+            disabled={updatePhase === 'updating'}
+            className="text-zinc-500 hover:text-zinc-200 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="p-5 overflow-y-auto space-y-3 text-xs">
+          {isPinned && (
+            <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2.5 text-amber-200">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <Pin className="w-3 h-3 text-amber-400" />
+                    <span>
+                      Pinned at v{pinnedVersion} in {activeProfileName ?? 'active profile'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] opacity-90 mt-0.5">
+                    This mod is protected from Update All. Updating manually will override your pinned version.
+                  </p>
+                </div>
+              </div>
+              <label className="flex items-center gap-2 text-[11px] text-zinc-200 cursor-pointer select-none pl-6">
+                <input
+                  type="checkbox"
+                  checked={repinAfterUpdate}
+                  onChange={(e) => setRepinAfterUpdate(e.target.checked)}
+                  className="accent-amber-500"
+                />
+                <span>
+                  Re-pin to v{mod.latestVersion ?? 'latest'} after updating (uncheck to unpin)
+                </span>
+              </label>
+            </div>
+          )}
+
           {loading ? (
             <div className="py-10 flex items-center justify-center gap-2 text-zinc-400">
               <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
@@ -120,25 +206,40 @@ export function ModUpdateChangelogModal({
 
         <div className="px-5 py-3.5 border-t border-white/[0.06] bg-[#10131b] flex items-center justify-end gap-2.5">
           <button
-            onClick={onClose}
-            className="px-3.5 py-2 rounded-lg text-zinc-400 hover:text-zinc-200 text-xs cursor-pointer"
+            onClick={handleClose}
+            disabled={updatePhase === 'updating'}
+            className="px-3.5 py-2 rounded-lg text-zinc-400 hover:text-zinc-200 text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             Cancel
           </button>
           <button
             onClick={handleConfirm}
-            disabled={updating}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-zinc-950 text-xs font-semibold cursor-pointer"
+            disabled={updatePhase !== 'idle'}
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-zinc-950 text-xs font-semibold transition-all duration-300 ${
+              updatePhase === 'updated'
+                ? 'bg-emerald-500 cursor-default animate-updated-glow'
+                : updatePhase === 'updating'
+                  ? 'bg-amber-500 opacity-75 cursor-wait'
+                  : 'bg-amber-500 hover:bg-amber-400 cursor-pointer'
+            }`}
           >
-            {updating ? (
+            {updatePhase === 'updated' ? (
+              <CheckCircle2 className="w-3.5 h-3.5 animate-check-pop" />
+            ) : updatePhase === 'updating' ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <ArrowUpCircle className="w-3.5 h-3.5" />
             )}
             <span>
-              {updating
-                ? 'Updating...'
-                : `Update to v${mod.latestVersion ?? ''}`}
+              {updatePhase === 'updated'
+                ? 'Updated'
+                : updatePhase === 'updating'
+                  ? 'Updating...'
+                  : isPinned
+                    ? repinAfterUpdate
+                      ? `Update & Re-pin to v${mod.latestVersion ?? ''}`
+                      : `Unpin & Update to v${mod.latestVersion ?? ''}`
+                    : `Update to v${mod.latestVersion ?? ''}`}
             </span>
           </button>
         </div>

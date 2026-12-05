@@ -1,14 +1,24 @@
-use crate::models::{ServerConfigSummary, ServerLogEvent, ServerStatus};
-use crate::services::security::{validate_exe_path, write_file_atomic};
+use crate::models::{
+    LocalMod, ServerBundleExportResult, ServerConfigSummary, ServerLogEvent, ServerStatus,
+};
+use crate::services::local_mods::{disabled_mods_dir, mods_dir, scan_local_mods};
+use crate::services::mod_configs::{list_mod_configs, mod_config_dir};
+use crate::services::profiles::load_profiles;
+use crate::services::security::{
+    ensure_no_symlink_escape, is_windows_reserved_name, validate_exe_path, validate_mod_filename,
+    write_file_atomic,
+};
 use serde_json::{json, Value};
-use std::collections::VecDeque;
-use std::fs;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipWriter};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -332,6 +342,69 @@ pub fn validate_server_command(command: &str) -> Result<&str, String> {
     Ok(trimmed)
 }
 
+pub fn parse_player_event(line: &str) -> Option<(bool, String)> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    // Format: "... Player <Name> [uid ...] joined" or "Player <Name> joined"
+    if let Some(after_player) = trimmed.split("Player ").nth(1) {
+        let clean = after_player.trim();
+        if let Some(idx) = clean.find(" joined") {
+            let candidate = clean[..idx]
+                .split(" [")
+                .next()
+                .unwrap_or("")
+                .trim();
+            if !candidate.is_empty() && !candidate.contains(' ') {
+                return Some((true, candidate.to_string()));
+            }
+        }
+        if let Some(idx) = clean.find(" left") {
+            let candidate = clean[..idx]
+                .split(" [")
+                .next()
+                .unwrap_or("")
+                .trim();
+            if !candidate.is_empty() && !candidate.contains(' ') {
+                return Some((false, candidate.to_string()));
+            }
+        }
+        if let Some(idx) = clean.find(" disconnected") {
+            let candidate = clean[..idx]
+                .split(" [")
+                .next()
+                .unwrap_or("")
+                .trim();
+            if !candidate.is_empty() && !candidate.contains(' ') {
+                return Some((false, candidate.to_string()));
+            }
+        }
+    }
+
+    // Strip optional "[Server Event] " / timestamp prefixes by inspecting the tail segment
+    let tail = trimmed.rsplit("] ").next().unwrap_or(trimmed).trim();
+    for suffix in [" joins.", " joined the game", " joined."] {
+        if let Some(name_part) = tail.strip_suffix(suffix) {
+            let name = name_part.trim();
+            if !name.is_empty() && !name.contains(' ') {
+                return Some((true, name.to_string()));
+            }
+        }
+    }
+    for suffix in [" left.", " left the game", " disconnected.", " disconnected"] {
+        if let Some(name_part) = tail.strip_suffix(suffix) {
+            let name = name_part.trim();
+            if !name.is_empty() && !name.contains(' ') {
+                return Some((false, name.to_string()));
+            }
+        }
+    }
+
+    None
+}
+
 struct RunningServer {
     child: Child,
     stdin: Option<ChildStdin>,
@@ -343,6 +416,7 @@ struct RunningServer {
 pub struct ServerManager {
     inner: Mutex<Option<RunningServer>>,
     logs: Arc<Mutex<VecDeque<ServerLogEvent>>>,
+    online_players: Arc<Mutex<Vec<String>>>,
 }
 
 impl ServerManager {
@@ -350,15 +424,40 @@ impl ServerManager {
         Self {
             inner: Mutex::new(None),
             logs: Arc::new(Mutex::new(VecDeque::with_capacity(MAX_LOG_LINES))),
+            online_players: Arc::new(Mutex::new(Vec::new())),
         }
+    }
+
+    fn apply_player_event(players: &Arc<Mutex<Vec<String>>>, line: &str) {
+        let Some((joined, name)) = parse_player_event(line) else {
+            return;
+        };
+        if let Ok(mut guard) = players.lock() {
+            if joined {
+                if !guard.iter().any(|p| p.eq_ignore_ascii_case(&name)) {
+                    guard.push(name);
+                }
+            } else {
+                guard.retain(|p| !p.eq_ignore_ascii_case(&name));
+            }
+        }
+    }
+
+    fn current_players(&self) -> Vec<String> {
+        self.online_players
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
     }
 
     fn push_log(
         logs: &Arc<Mutex<VecDeque<ServerLogEvent>>>,
+        players: &Arc<Mutex<Vec<String>>>,
         app: &AppHandle,
         line: String,
         is_error: bool,
     ) {
+        Self::apply_player_event(players, &line);
         let ev = ServerLogEvent { line, is_error };
         if let Ok(mut guard) = logs.lock() {
             if guard.len() >= MAX_LOG_LINES {
@@ -412,12 +511,16 @@ impl ServerManager {
                     port: existing.port,
                     exe_path: Some(existing.exe_path.clone()),
                     data_path: Some(existing.data_path.clone()),
+                    online_players: self.current_players(),
                 });
             }
         }
 
         if let Ok(mut log_guard) = self.logs.lock() {
             log_guard.clear();
+        }
+        if let Ok(mut player_guard) = self.online_players.lock() {
+            player_guard.clear();
         }
 
         let mut cmd = Command::new(&exe);
@@ -455,22 +558,24 @@ impl ServerManager {
 
         if let Some(out) = stdout {
             let logs_ref = Arc::clone(&self.logs);
+            let players_ref = Arc::clone(&self.online_players);
             let app_handle = app.clone();
             std::thread::spawn(move || {
                 let mut reader = BufReader::new(out);
                 while let Some(line) = read_bounded_line(&mut reader, MAX_LOG_LINE_BYTES) {
-                    Self::push_log(&logs_ref, &app_handle, line, false);
+                    Self::push_log(&logs_ref, &players_ref, &app_handle, line, false);
                 }
             });
         }
 
         if let Some(err) = stderr {
             let logs_ref = Arc::clone(&self.logs);
+            let players_ref = Arc::clone(&self.online_players);
             let app_handle = app.clone();
             std::thread::spawn(move || {
                 let mut reader = BufReader::new(err);
                 while let Some(line) = read_bounded_line(&mut reader, MAX_LOG_LINE_BYTES) {
-                    Self::push_log(&logs_ref, &app_handle, line, true);
+                    Self::push_log(&logs_ref, &players_ref, &app_handle, line, true);
                 }
             });
         }
@@ -490,6 +595,7 @@ impl ServerManager {
             port,
             exe_path: Some(exe_path.to_string()),
             data_path: Some(data_str),
+            online_players: vec![],
         })
     }
 
@@ -521,12 +627,16 @@ impl ServerManager {
 
     pub fn stop(&self) -> Result<ServerStatus, String> {
         let Some(mut srv) = self.take_running()? else {
+            if let Ok(mut p) = self.online_players.lock() {
+                p.clear();
+            }
             return Ok(ServerStatus {
                 running: false,
                 pid: None,
                 port: 42420,
                 exe_path: None,
                 data_path: None,
+                online_players: vec![],
             });
         };
 
@@ -536,35 +646,47 @@ impl ServerManager {
         }
         for _ in 0..20 {
             if let Ok(Some(_)) = srv.child.try_wait() {
+                if let Ok(mut p) = self.online_players.lock() {
+                    p.clear();
+                }
                 return Ok(ServerStatus {
                     running: false,
                     pid: None,
                     port: srv.port,
                     exe_path: Some(srv.exe_path),
                     data_path: Some(srv.data_path),
+                    online_players: vec![],
                 });
             }
             std::thread::sleep(Duration::from_millis(150));
         }
         let _ = srv.child.kill();
         let _ = srv.child.wait();
+        if let Ok(mut p) = self.online_players.lock() {
+            p.clear();
+        }
         Ok(ServerStatus {
             running: false,
             pid: None,
             port: srv.port,
             exe_path: Some(srv.exe_path),
             data_path: Some(srv.data_path),
+            online_players: vec![],
         })
     }
 
     pub async fn stop_async(&self) -> Result<ServerStatus, String> {
         let Some(mut srv) = self.take_running()? else {
+            if let Ok(mut p) = self.online_players.lock() {
+                p.clear();
+            }
             return Ok(ServerStatus {
                 running: false,
                 pid: None,
                 port: 42420,
                 exe_path: None,
                 data_path: None,
+                online_players: vec![],
             });
         };
 
@@ -574,24 +696,32 @@ impl ServerManager {
         }
         for _ in 0..20 {
             if let Ok(Some(_)) = srv.child.try_wait() {
+                if let Ok(mut p) = self.online_players.lock() {
+                    p.clear();
+                }
                 return Ok(ServerStatus {
                     running: false,
                     pid: None,
                     port: srv.port,
                     exe_path: Some(srv.exe_path),
                     data_path: Some(srv.data_path),
+                    online_players: vec![],
                 });
             }
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
         let _ = srv.child.kill();
         let _ = srv.child.wait();
+        if let Ok(mut p) = self.online_players.lock() {
+            p.clear();
+        }
         Ok(ServerStatus {
             running: false,
             pid: None,
             port: srv.port,
             exe_path: Some(srv.exe_path),
             data_path: Some(srv.data_path),
+            online_players: vec![],
         })
     }
 
@@ -605,6 +735,7 @@ impl ServerManager {
                     port: 42420,
                     exe_path: default_exe,
                     data_path: default_data,
+                    online_players: vec![],
                 }
             }
         };
@@ -618,6 +749,7 @@ impl ServerManager {
                         port: srv.port,
                         exe_path: Some(srv.exe_path.clone()),
                         data_path: Some(srv.data_path.clone()),
+                        online_players: self.current_players(),
                     };
                 }
                 _ => {
@@ -626,14 +758,300 @@ impl ServerManager {
             }
         }
 
+        if let Ok(mut p) = self.online_players.lock() {
+            p.clear();
+        }
         ServerStatus {
             running: false,
             pid: None,
             port: 42420,
             exe_path: default_exe,
             data_path: default_data,
+            online_players: vec![],
         }
     }
+}
+
+pub fn is_client_only_side(side: &str) -> bool {
+    side.trim().eq_ignore_ascii_case("client")
+}
+
+struct CollectedServerBundle {
+    profile_name: String,
+    included: Vec<(LocalMod, PathBuf)>,
+    skipped_client_mods: Vec<String>,
+    modlist_text: String,
+}
+
+fn validate_safe_rel_config(rel_path: &str) -> Result<PathBuf, String> {
+    let trimmed = rel_path.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err("Config path cannot be empty".to_string());
+    }
+    let rel = Path::new(trimmed);
+    if rel.is_absolute() {
+        return Err("Config path must be relative".to_string());
+    }
+    let mut has_normal = false;
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(part) => {
+                has_normal = true;
+                let s = part
+                    .to_str()
+                    .ok_or_else(|| "Invalid UTF-8 in config path".to_string())?;
+                if is_windows_reserved_name(s) {
+                    return Err("Config path uses a reserved system name".to_string());
+                }
+            }
+            _ => return Err("Invalid config path".to_string()),
+        }
+    }
+    if !has_normal {
+        return Err("Invalid config path".to_string());
+    }
+    Ok(rel.to_path_buf())
+}
+
+fn collect_server_bundle(
+    config_dir: &Path,
+    data_path: &Path,
+    profile_id: &str,
+) -> Result<CollectedServerBundle, String> {
+    let profiles = load_profiles(config_dir, Some(data_path))?;
+    let profile = profiles
+        .into_iter()
+        .find(|p| p.id == profile_id)
+        .ok_or_else(|| format!("Profile '{profile_id}' not found"))?;
+
+    let local_mods = scan_local_mods(data_path)?;
+    let mut best_by_modid: HashMap<String, LocalMod> = HashMap::new();
+    for m in local_mods {
+        let key = m.modid.to_lowercase();
+        match best_by_modid.get(&key) {
+            Some(existing) if existing.enabled && !m.enabled => {}
+            _ => {
+                best_by_modid.insert(key, m);
+            }
+        }
+    }
+
+    let enabled_dir = mods_dir(data_path);
+    let disabled_dir = disabled_mods_dir(data_path);
+    let mut seen = HashSet::new();
+    let mut included: Vec<(LocalMod, PathBuf)> = Vec::new();
+    let mut skipped_client_mods: Vec<String> = Vec::new();
+
+    for modid in &profile.enabled_modids {
+        let lower = modid.to_lowercase();
+        if !seen.insert(lower.clone()) {
+            continue;
+        }
+        let Some(local) = best_by_modid.get(&lower) else {
+            continue;
+        };
+
+        if is_client_only_side(&local.side) {
+            skipped_client_mods.push(local.name.clone());
+            continue;
+        }
+
+        let safe_filename = validate_mod_filename(&local.filename)?;
+        let base_dir = if local.enabled {
+            &enabled_dir
+        } else {
+            &disabled_dir
+        };
+        let path = base_dir.join(&safe_filename);
+        if !path.is_file() {
+            continue;
+        }
+        ensure_no_symlink_escape(base_dir, &path)?;
+        included.push((local.clone(), path));
+    }
+
+    included.sort_by(|a, b| a.0.name.to_lowercase().cmp(&b.0.name.to_lowercase()));
+    skipped_client_mods.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+
+    let mut lines = vec![
+        format!("Vintage Mod Manager — Server Mod Bundle"),
+        format!("Profile: {}", profile.name),
+        format!("Included Mods ({}):", included.len()),
+    ];
+    for (m, _) in &included {
+        lines.push(format!(
+            "  - {} v{} [{}] ({})",
+            m.name, m.version, m.side, m.filename
+        ));
+    }
+    if !skipped_client_mods.is_empty() {
+        lines.push(String::new());
+        lines.push(format!(
+            "Skipped Client-Only Mods ({}):",
+            skipped_client_mods.len()
+        ));
+        for name in &skipped_client_mods {
+            lines.push(format!("  - {name}"));
+        }
+    }
+    lines.push(String::new());
+
+    Ok(CollectedServerBundle {
+        profile_name: profile.name,
+        included,
+        skipped_client_mods,
+        modlist_text: lines.join("\n"),
+    })
+}
+
+pub fn export_server_bundle_zip(
+    config_dir: &Path,
+    data_path: &Path,
+    profile_id: &str,
+    dest_path: &Path,
+    include_configs: bool,
+) -> Result<ServerBundleExportResult, String> {
+    let bundle = collect_server_bundle(config_dir, data_path, profile_id)?;
+    let _ = &bundle.profile_name;
+
+    if let Some(parent) = dest_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create destination directory: {e}"))?;
+        }
+    }
+
+    let file = File::create(dest_path)
+        .map_err(|e| format!("Failed to create server bundle zip: {e}"))?;
+    let mut zip = ZipWriter::new(file);
+    let stored_opts =
+        SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let deflated_opts =
+        SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+    let mut included_mods = Vec::with_capacity(bundle.included.len());
+    let mut total_bytes = 0u64;
+
+    for (m, src_path) in &bundle.included {
+        let bytes = fs::read(src_path)
+            .map_err(|e| format!("Failed to read mod archive {}: {e}", m.filename))?;
+        total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+        let archive_path = format!("Mods/{}", m.filename);
+        zip.start_file(&archive_path, stored_opts)
+            .map_err(|e| format!("Failed to add {} to zip: {e}", m.filename))?;
+        zip.write_all(&bytes)
+            .map_err(|e| format!("Failed to write {} to zip: {e}", m.filename))?;
+        included_mods.push(m.name.clone());
+    }
+
+    let mut included_configs = 0usize;
+    if include_configs {
+        let cfg_root = mod_config_dir(data_path);
+        if cfg_root.is_dir() {
+            for cfg in list_mod_configs(data_path)? {
+                let rel = validate_safe_rel_config(&cfg.rel_path)?;
+                let full_path = cfg_root.join(&rel);
+                if ensure_no_symlink_escape(&cfg_root, &full_path).is_ok() && full_path.is_file() {
+                    if let Ok(bytes) = fs::read(&full_path) {
+                        total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+                        let archive_path =
+                            format!("ModConfig/{}", cfg.rel_path.replace('\\', "/"));
+                        if zip.start_file(&archive_path, deflated_opts).is_ok()
+                            && zip.write_all(&bytes).is_ok()
+                        {
+                            included_configs += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let list_bytes = bundle.modlist_text.as_bytes();
+    total_bytes = total_bytes.saturating_add(list_bytes.len() as u64);
+    zip.start_file("server-modlist.txt", deflated_opts)
+        .map_err(|e| format!("Failed to write server-modlist.txt: {e}"))?;
+    zip.write_all(list_bytes)
+        .map_err(|e| format!("Failed to write server-modlist.txt bytes: {e}"))?;
+
+    zip.finish()
+        .map_err(|e| format!("Failed to finalize server bundle zip: {e}"))?;
+
+    Ok(ServerBundleExportResult {
+        dest_path: dest_path.to_string_lossy().to_string(),
+        included_mods,
+        skipped_client_mods: bundle.skipped_client_mods,
+        included_configs,
+        total_bytes,
+    })
+}
+
+pub fn export_server_bundle_folder(
+    config_dir: &Path,
+    data_path: &Path,
+    profile_id: &str,
+    dest_dir: &Path,
+    include_configs: bool,
+) -> Result<ServerBundleExportResult, String> {
+    let bundle = collect_server_bundle(config_dir, data_path, profile_id)?;
+
+    fs::create_dir_all(dest_dir)
+        .map_err(|e| format!("Failed to create target server folder: {e}"))?;
+    let target_mods = dest_dir.join("Mods");
+    fs::create_dir_all(&target_mods)
+        .map_err(|e| format!("Failed to create Mods directory in target folder: {e}"))?;
+
+    let mut included_mods = Vec::with_capacity(bundle.included.len());
+    let mut total_bytes = 0u64;
+
+    for (m, src_path) in &bundle.included {
+        let safe_filename = validate_mod_filename(&m.filename)?;
+        let dst_path = target_mods.join(&safe_filename);
+        ensure_no_symlink_escape(&target_mods, &dst_path)?;
+        let bytes = fs::read(src_path)
+            .map_err(|e| format!("Failed to read mod archive {}: {e}", m.filename))?;
+        total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+        write_file_atomic(&dst_path, &bytes)?;
+        included_mods.push(m.name.clone());
+    }
+
+    let mut included_configs = 0usize;
+    if include_configs {
+        let cfg_root = mod_config_dir(data_path);
+        if cfg_root.is_dir() {
+            let target_cfg_root = dest_dir.join("ModConfig");
+            fs::create_dir_all(&target_cfg_root)
+                .map_err(|e| format!("Failed to create ModConfig in target folder: {e}"))?;
+            for cfg in list_mod_configs(data_path)? {
+                let rel = validate_safe_rel_config(&cfg.rel_path)?;
+                let full_path = cfg_root.join(&rel);
+                if ensure_no_symlink_escape(&cfg_root, &full_path).is_ok() && full_path.is_file() {
+                    let dst_cfg = target_cfg_root.join(&rel);
+                    if ensure_no_symlink_escape(&target_cfg_root, &dst_cfg).is_ok() {
+                        if let Ok(bytes) = fs::read(&full_path) {
+                            total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+                            write_file_atomic(&dst_cfg, &bytes)?;
+                            included_configs += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let modlist_path = dest_dir.join("server-modlist.txt");
+    ensure_no_symlink_escape(dest_dir, &modlist_path)?;
+    let list_bytes = bundle.modlist_text.as_bytes();
+    total_bytes = total_bytes.saturating_add(list_bytes.len() as u64);
+    write_file_atomic(&modlist_path, list_bytes)?;
+
+    Ok(ServerBundleExportResult {
+        dest_path: dest_dir.to_string_lossy().to_string(),
+        included_mods,
+        skipped_client_mods: bundle.skipped_client_mods,
+        included_configs,
+        total_bytes,
+    })
 }
 
 #[cfg(test)]
@@ -681,5 +1099,99 @@ mod tests {
         assert!(first.ends_with("[truncated]"));
         let second = read_bounded_line(&mut reader, 16).unwrap();
         assert_eq!(second, "next");
+    }
+
+    #[test]
+    fn parses_player_join_and_leave_events() {
+        assert_eq!(
+            parse_player_event("30.11.2026 18:00:00 [Server Event] Player Alice [uid abc] joined"),
+            Some((true, "Alice".to_string()))
+        );
+        assert_eq!(
+            parse_player_event("30.11.2026 18:01:00 [Server Event] Player Alice left"),
+            Some((false, "Alice".to_string()))
+        );
+        assert_eq!(
+            parse_player_event("[Server Notification] Bob joins."),
+            Some((true, "Bob".to_string()))
+        );
+        assert_eq!(
+            parse_player_event("[Server Notification] Bob disconnected."),
+            Some((false, "Bob".to_string()))
+        );
+        assert_eq!(parse_player_event("Server started on port 42420"), None);
+    }
+
+    #[test]
+    fn exports_server_bundle_zip_and_folder_skipping_client_only_mods() {
+        use std::io::Read;
+        use zip::ZipArchive;
+
+        let cfg = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let mdir = mods_dir(data.path());
+        fs::create_dir_all(&mdir).unwrap();
+
+        let write_mod = |filename: &str, modid: &str, name: &str, side: &str| {
+            let file = File::create(mdir.join(filename)).unwrap();
+            let mut zip = ZipWriter::new(file);
+            zip.start_file("modinfo.json", SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(
+                format!(
+                    r#"{{"modid":"{modid}","name":"{name}","version":"1.0.0","side":"{side}"}}"#
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        };
+
+        write_mod("shared.zip", "sharedmod", "Shared Mod", "Universal");
+        write_mod("srvonly.zip", "srvmod", "Server Mod", "Server");
+        write_mod("clienthud.zip", "hudmod", "Client HUD", "Client");
+
+        let cfg_dir = mod_config_dir(data.path());
+        fs::create_dir_all(&cfg_dir).unwrap();
+        fs::write(cfg_dir.join("sharedmod.json"), br#"{"ok":true}"#).unwrap();
+
+        load_profiles(cfg.path(), Some(data.path())).unwrap();
+
+        // Zip export
+        let zip_out = data.path().join("server_bundle.zip");
+        let zip_res =
+            export_server_bundle_zip(cfg.path(), data.path(), "default", &zip_out, true).unwrap();
+        assert_eq!(zip_res.included_mods.len(), 2);
+        assert_eq!(zip_res.skipped_client_mods, vec!["Client HUD".to_string()]);
+        assert_eq!(zip_res.included_configs, 1);
+
+        let mut archive = ZipArchive::new(File::open(&zip_out).unwrap()).unwrap();
+        assert!(archive.by_name("Mods/shared.zip").is_ok());
+        assert!(archive.by_name("Mods/srvonly.zip").is_ok());
+        assert!(archive.by_name("Mods/clienthud.zip").is_err());
+        assert!(archive.by_name("ModConfig/sharedmod.json").is_ok());
+        let mut txt = String::new();
+        archive
+            .by_name("server-modlist.txt")
+            .unwrap()
+            .read_to_string(&mut txt)
+            .unwrap();
+        assert!(txt.contains("Client HUD"));
+
+        // Folder export preserves unrelated files
+        let folder_out = data.path().join("ext_server");
+        fs::create_dir_all(&folder_out).unwrap();
+        fs::write(folder_out.join("keep_me.txt"), b"hello").unwrap();
+
+        let folder_res =
+            export_server_bundle_folder(cfg.path(), data.path(), "default", &folder_out, true)
+                .unwrap();
+        assert_eq!(folder_res.included_mods.len(), 2);
+        assert!(folder_out.join("keep_me.txt").is_file());
+        assert!(folder_out.join("Mods/shared.zip").is_file());
+        assert!(folder_out.join("Mods/srvonly.zip").is_file());
+        assert!(!folder_out.join("Mods/clienthud.zip").exists());
+        assert!(folder_out.join("ModConfig/sharedmod.json").is_file());
+        assert!(folder_out.join("server-modlist.txt").is_file());
     }
 }

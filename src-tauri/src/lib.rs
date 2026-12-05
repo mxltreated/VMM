@@ -7,6 +7,8 @@ use services::launcher::GameLauncher;
 use services::moddb::ModDbClient;
 use services::p2p::P2pManager;
 use services::server::ServerManager;
+use std::collections::HashMap;
+use std::sync::RwLock;
 use tauri::{Manager, RunEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -19,6 +21,7 @@ pub fn run() {
             launcher: GameLauncher::new(),
             server: ServerManager::new(),
             p2p: P2pManager::new(),
+            update_cache: RwLock::new(HashMap::new()),
         })
         .setup(|app| {
             if let Ok(cache_dir) = app.path().app_cache_dir() {
@@ -45,6 +48,8 @@ pub fn run() {
             commands::switch_profile,
             commands::update_profile_settings,
             commands::snapshot_profile_versions,
+            commands::set_profile_mod_pin,
+            commands::clear_profile_mod_pins,
             commands::search_moddb,
             commands::get_moddb_detail,
             commands::get_moddb_filters,
@@ -82,9 +87,27 @@ pub fn run() {
             commands::start_dedicated_server,
             commands::stop_dedicated_server,
             commands::send_server_command,
+            commands::list_saved_servers,
+            commands::save_saved_server,
+            commands::delete_saved_server,
+            commands::join_saved_server,
+            commands::restart_dedicated_server,
+            commands::open_server_folder,
+            commands::export_server_bundle,
             commands::check_app_update,
             commands::open_external_url,
             commands::install_app_update,
+            commands::list_profile_snapshots,
+            commands::create_profile_snapshot,
+            commands::update_profile_snapshot_metadata,
+            commands::delete_profile_snapshot,
+            commands::prune_profile_auto_snapshots,
+            commands::preview_snapshot_restore,
+            commands::restore_profile_snapshot,
+            commands::clone_snapshot_to_profile,
+            commands::generate_snapshot_modpack_code,
+            commands::export_snapshot_modpack_file,
+            commands::open_snapshots_folder,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

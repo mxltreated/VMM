@@ -144,8 +144,11 @@ pub fn load_settings(config_dir: &Path) -> Result<AppSettings, String> {
             onboarding_completed: false,
             launch_args: None,
             auto_check_updates: false,
+            include_beta_updates: false,
             github_repo: Some(OFFICIAL_GITHUB_REPO.to_string()),
             theme: None,
+            auto_snapshots_enabled: true,
+            max_auto_snapshots_per_profile: 10,
         };
         save_settings(config_dir, &defaults)?;
         return Ok(defaults);
@@ -187,6 +190,7 @@ struct VerifiedReleaseAsset {
     checksums_url: Option<String>,
     latest_version: String,
     update_available: bool,
+    is_prerelease: bool,
     release_notes: Option<String>,
     html_url: String,
 }
@@ -231,9 +235,50 @@ pub fn parse_sha256_from_sums(sums_text: &str, asset_name: &str) -> Option<Strin
     None
 }
 
-async fn fetch_verified_release_asset(repo: &str) -> Result<VerifiedReleaseAsset, String> {
+fn select_best_release<'a>(releases: &'a [Value], include_beta: bool) -> Option<&'a Value> {
+    let mut best: Option<(Version, &'a Value)> = None;
+    for release in releases {
+        if release
+            .get("draft")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let is_pre = release
+            .get("prerelease")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if !include_beta && is_pre {
+            continue;
+        }
+        let Some(raw_tag) = release.get("tag_name").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Ok(ver) = Version::parse(raw_tag.trim().trim_start_matches('v')) else {
+            continue;
+        };
+        if best
+            .as_ref()
+            .map(|(best_ver, _)| &ver > best_ver)
+            .unwrap_or(true)
+        {
+            best = Some((ver, release));
+        }
+    }
+    best.map(|(_, release)| release)
+}
+
+async fn fetch_verified_release_asset(
+    repo: &str,
+    include_beta: bool,
+) -> Result<VerifiedReleaseAsset, String> {
     let validated_repo = validate_github_repo(repo)?;
-    let url = format!("https://api.github.com/repos/{validated_repo}/releases/latest");
+    let url = if include_beta {
+        format!("https://api.github.com/repos/{validated_repo}/releases?per_page=20")
+    } else {
+        format!("https://api.github.com/repos/{validated_repo}/releases/latest")
+    };
     let client = build_hardened_http_client(
         concat!("VintageStoryModManager/", env!("CARGO_PKG_VERSION")),
         20,
@@ -266,8 +311,16 @@ async fn fetch_verified_release_asset(repo: &str) -> Result<VerifiedReleaseAsset
         buf.extend_from_slice(&chunk);
     }
 
-    let json: Value = serde_json::from_slice(&buf)
-        .map_err(|e| format!("Failed to parse GitHub release JSON: {e}"))?;
+    let json: Value = if include_beta {
+        let releases: Vec<Value> = serde_json::from_slice(&buf)
+            .map_err(|e| format!("Failed to parse GitHub releases JSON: {e}"))?;
+        select_best_release(&releases, true)
+            .cloned()
+            .ok_or_else(|| "No published releases found on GitHub".to_string())?
+    } else {
+        serde_json::from_slice(&buf)
+            .map_err(|e| format!("Failed to parse GitHub release JSON: {e}"))?
+    };
 
     let tag = json
         .get("tag_name")
@@ -275,6 +328,12 @@ async fn fetch_verified_release_asset(repo: &str) -> Result<VerifiedReleaseAsset
         .unwrap_or("0.0.0")
         .trim_start_matches('v')
         .to_string();
+
+    let is_prerelease = json
+        .get("prerelease")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+        || tag.contains('-');
 
     let current = env!("CARGO_PKG_VERSION").to_string();
     let update_available = match (Version::parse(&tag), Version::parse(&current)) {
@@ -350,17 +409,22 @@ async fn fetch_verified_release_asset(repo: &str) -> Result<VerifiedReleaseAsset
         checksums_url,
         latest_version: tag,
         update_available,
+        is_prerelease,
         release_notes,
         html_url,
     })
 }
 
-pub async fn check_github_app_update(repo: &str) -> Result<AppUpdateInfo, String> {
-    let release = fetch_verified_release_asset(repo).await?;
+pub async fn check_github_app_update(
+    repo: &str,
+    include_beta: bool,
+) -> Result<AppUpdateInfo, String> {
+    let release = fetch_verified_release_asset(repo, include_beta).await?;
     Ok(AppUpdateInfo {
         current_version: env!("CARGO_PKG_VERSION").to_string(),
         latest_version: release.latest_version,
         update_available: release.update_available,
+        is_prerelease: release.is_prerelease,
         release_notes: release.release_notes,
         html_url: release.html_url,
         download_url: if release.download_url.is_empty() {
@@ -408,8 +472,9 @@ async fn fetch_checksum_from_sums_asset(sums_url: &str, asset_name: &str) -> Res
 pub async fn download_and_launch_installer(
     staging_root: &Path,
     expected_version: Option<&str>,
+    include_beta: bool,
 ) -> Result<(), String> {
-    let release = fetch_verified_release_asset(OFFICIAL_GITHUB_REPO).await?;
+    let release = fetch_verified_release_asset(OFFICIAL_GITHUB_REPO, include_beta).await?;
 
     if let Some(exp) = expected_version {
         let clean_exp = exp.trim().trim_start_matches('v');
@@ -649,5 +714,49 @@ mod tests {
             Some(hash_exe)
         );
         assert_eq!(parse_sha256_from_sums(&sums, "missing.zip"), None);
+    }
+
+    #[test]
+    fn select_best_release_respects_beta_opt_in_and_semver() {
+        let releases = vec![
+            serde_json::json!({
+                "tag_name": "v1.4.0-beta.1",
+                "draft": true,
+                "prerelease": true
+            }),
+            serde_json::json!({
+                "tag_name": "v1.3.0-beta.1",
+                "draft": false,
+                "prerelease": true
+            }),
+            serde_json::json!({
+                "tag_name": "v1.3.0-beta.2",
+                "draft": false,
+                "prerelease": true
+            }),
+            serde_json::json!({
+                "tag_name": "v1.2.6",
+                "draft": false,
+                "prerelease": false
+            }),
+        ];
+
+        // Stable channel skips drafts and prereleases
+        let stable = select_best_release(&releases, false).unwrap();
+        assert_eq!(stable["tag_name"], "v1.2.6");
+
+        // Beta channel picks highest SemVer prerelease over older stable, ignoring drafts
+        let beta = select_best_release(&releases, true).unwrap();
+        assert_eq!(beta["tag_name"], "v1.3.0-beta.2");
+
+        // Once 1.3.0 stable ships, it beats 1.3.0-beta.2 on the beta channel too
+        let mut with_final = releases.clone();
+        with_final.push(serde_json::json!({
+            "tag_name": "v1.3.0",
+            "draft": false,
+            "prerelease": false
+        }));
+        let final_choice = select_best_release(&with_final, true).unwrap();
+        assert_eq!(final_choice["tag_name"], "v1.3.0");
     }
 }
