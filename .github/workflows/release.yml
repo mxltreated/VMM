@@ -118,8 +118,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: v__VERSION__
-          releaseName: 'Vintage Mod Manager v__VERSION__'
+          tagName: ${{ github.ref_name }}
+          releaseName: 'Vintage Mod Manager ${{ github.ref_name }}'
           releaseBody: ${{ steps.release_notes.outputs.body }}
           releaseDraft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
