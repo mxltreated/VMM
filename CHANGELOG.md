@@ -63,3 +63,11 @@ All notable changes to Vintage Mod Manager (VMM) will be documented in this file
 - **5 Vintage Story-inspired themes**: Forge Ember, Temporal Rift, Seraph Light, Rustworks, and Redwood Forest with live preview/switching in Settings and Onboarding.
 - **App update changelogs & refreshed onboarding**: Added in-app changelog modal from the update banner and updated onboarding highlights.
 - **Developer Mode**: Click the Settings nav button 9 times to unlock internal developer tools.
+
+## [1.3.1] - 2026-12-05
+### Security
+- Fixed critical zip vulnerabilities (RUSTSEC-2026-0369 & RUSTSEC-2026-0367) by upgrading  crate to 9.8.1.
+- Resolved potential privilege escalation risks during mod archive extraction.
+
+### Bug Fixes
+- Fixed compatibility issues with  9.x API in several core services (dependencies, launcher, local_mods, modpack, and settings).
