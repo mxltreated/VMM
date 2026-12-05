@@ -340,7 +340,10 @@ pub async fn load_manifest_from_source(source: &str) -> Result<(ModpackManifest,
         let has_configs = (0..archive.len()).any(|i| {
             archive
                 .by_index(i)
-                .map(|f| f.name().starts_with("ModConfig/") && !f.is_dir())
+                .map(|f| match f.name() {
+                    Ok(n) => n.starts_with("ModConfig/") && !f.is_dir(),
+                    Err(_) => false,
+                })
                 .unwrap_or(false)
         });
         let manifest_bytes = {
@@ -617,7 +620,11 @@ fn extract_configs_from_zip(zip_path: &Path, data_path: &Path) -> Result<usize, 
             continue;
         }
 
-        let Some(rel_str) = entry.name().strip_prefix("ModConfig/").map(str::to_string) else {
+        let Some(rel_str) = entry
+            .name()
+            .ok()
+            .and_then(|n| n.strip_prefix("ModConfig/").map(str::to_string))
+        else {
             continue;
         };
         if rel_str.is_empty() || rel_str.contains('\0') {

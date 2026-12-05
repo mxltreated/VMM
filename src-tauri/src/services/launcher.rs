@@ -257,7 +257,8 @@ fn extract_dll_from_zip(zip_path: &Path, out_dir: &Path, dll_name: &str) -> Opti
 
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).ok()?;
-        let name = entry.name().replace('\\', "/");
+        let Ok(entry_name) = entry.name() else { continue };
+        let name = entry_name.replace('\\', "/");
         let base_name = name.rsplit('/').next().unwrap_or("");
         if base_name.eq_ignore_ascii_case(dll_name) {
             fs::create_dir_all(out_dir).ok()?;

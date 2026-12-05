@@ -379,7 +379,8 @@ pub fn read_mod_zip(path: &Path, filename: String, enabled: bool) -> LocalMod {
             if entry.is_dir() || is_zip_symlink(entry.unix_mode()) {
                 continue;
             }
-            let normalized = entry.name().replace('\\', "/").to_ascii_lowercase();
+            let Ok(entry_name) = entry.name() else { continue };
+            let normalized = entry_name.replace('\\', "/").to_ascii_lowercase();
             if mod_info.is_none() {
                 if normalized == "modinfo.json" && exact_modinfo_idx.is_none() {
                     exact_modinfo_idx = Some(i);

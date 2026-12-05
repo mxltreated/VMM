@@ -83,7 +83,8 @@ fn extract_modinfo_from_full_zip_bytes(bytes: &[u8]) -> Result<RemoteModInfo, St
         if entry.is_dir() || is_zip_symlink(entry.unix_mode()) {
             continue;
         }
-        let normalized = entry.name().replace('\\', "/").to_ascii_lowercase();
+        let Ok(entry_name) = entry.name() else { continue };
+        let normalized = entry_name.replace('\\', "/").to_ascii_lowercase();
         if normalized == "modinfo.json" {
             fallback_index = Some(i);
             break;
