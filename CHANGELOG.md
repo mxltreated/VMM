@@ -2,6 +2,30 @@
 
 All notable changes to Vintage Mod Manager (VMM) will be documented in this file.
 
+## [1.4.0] - 2026-12-06
+
+### 🚀 Performance
+- **Build System Upgrade**: Migrated from Vite 6 to **Vite 8** with **Rolldown** integration. Frontend build times reduced by ~75% (from ~2s to ~380ms).
+
+### 📦 Dependencies
+- Upgraded `lucide-react` to 1.77.0.
+- Upgraded `url` to 2.5.9.
+- Upgraded `zip` crate to 9.8.1 (resolving RUSTSEC-2026-0369 and RUSTSEC-2026-0367).
+- Removed redundant `@types/dompurify`.
+
+### 🛠️ Maintenance
+- Fixed CI release workflow tag resolution to ensure stable releases publish directly to the live release feed.
+- Fully synchronized application versioning across all frontend and backend targets.
+
+## [1.3.1] - 2026-12-05
+
+### Security
+- Fixed critical zip vulnerabilities (RUSTSEC-2026-0369 & RUSTSEC-2026-0367) by upgrading `zip` crate to 9.8.1.
+- Resolved potential privilege escalation risks during mod archive extraction.
+
+### Bug Fixes
+- Fixed compatibility issues with `zip` 9.x API in several core services (dependencies, launcher, local_mods, modpack, and settings).
+
 ## [1.3.0] - 2026-12-03
 
 ### Fixed
@@ -63,24 +87,3 @@ All notable changes to Vintage Mod Manager (VMM) will be documented in this file
 - **5 Vintage Story-inspired themes**: Forge Ember, Temporal Rift, Seraph Light, Rustworks, and Redwood Forest with live preview/switching in Settings and Onboarding.
 - **App update changelogs & refreshed onboarding**: Added in-app changelog modal from the update banner and updated onboarding highlights.
 - **Developer Mode**: Click the Settings nav button 9 times to unlock internal developer tools.
-
-## [1.3.1] - 2026-12-05
-### Security
-- Fixed critical zip vulnerabilities (RUSTSEC-2026-0369 & RUSTSEC-2026-0367) by upgrading  crate to 9.8.1.
-- Resolved potential privilege escalation risks during mod archive extraction.
-
-### Bug Fixes
-- Fixed compatibility issues with  9.x API in several core services (dependencies, launcher, local_mods, modpack, and settings).
-
-## [1.4.0] - 2026-12-04
-
-### 🚀 Performance
-- **Build System Upgrade:** Migrated from Vite 6 to **Vite 8** with **Rolldown** integration. Build times reduced by ~75% (from ~2s to ~380ms).
-
-### 📦 Dependencies
-- Upgraded  to .
-- Upgraded  to .
-- Removed redundant  (built-in types now used).
-
-### 🛠️ Maintenance
-- Cleaned up  directory and optimized build pipeline.
