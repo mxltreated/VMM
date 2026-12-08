@@ -25,7 +25,7 @@ pub fn write_file_atomic(path: &Path, content: &[u8]) -> Result<(), String> {
     let pid = std::process::id();
 
     let mut rand_bytes = [0u8; 8];
-    rand::thread_rng().fill_bytes(&mut rand_bytes);
+    rand::rng().fill_bytes(&mut rand_bytes);
     let rand_hex = hex::encode(rand_bytes);
 
     let tmp_name = format!(".{file_name}.{pid}.{rand_hex}.tmp");

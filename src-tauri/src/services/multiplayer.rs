@@ -31,7 +31,7 @@ fn now_unix_millis() -> u128 {
 
 fn generate_server_id() -> String {
     let mut rand_bytes = [0u8; 4];
-    rand::thread_rng().fill_bytes(&mut rand_bytes);
+    rand::rng().fill_bytes(&mut rand_bytes);
     format!("srv_{}_{}", now_unix_millis(), hex::encode(rand_bytes))
 }
 

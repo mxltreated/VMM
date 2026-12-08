@@ -169,7 +169,7 @@ impl P2pManager {
 
         let addr = endpoint.addr();
         let mut secret = [0u8; 16];
-        rand::thread_rng().fill_bytes(&mut secret);
+        rand::rng().fill_bytes(&mut secret);
         let room_code = encode_room_ticket(&addr, secret)?;
 
         let peers = Arc::new(AtomicUsize::new(0));

@@ -119,7 +119,7 @@ fn now_unix_millis() -> u128 {
 
 fn generate_snapshot_id() -> String {
     let mut rand_bytes = [0u8; 4];
-    rand::thread_rng().fill_bytes(&mut rand_bytes);
+    rand::rng().fill_bytes(&mut rand_bytes);
     format!("snap_{}_{}", now_unix_millis(), hex::encode(rand_bytes))
 }
 
@@ -174,7 +174,7 @@ fn store_blob_from_path(config_dir: &Path, src_path: &Path) -> Result<(String, u
     }
 
     let mut rand_bytes = [0u8; 8];
-    rand::thread_rng().fill_bytes(&mut rand_bytes);
+    rand::rng().fill_bytes(&mut rand_bytes);
     let tmp_path = dir.join(format!(
         ".{hash}.{}.{}.tmp",
         std::process::id(),
@@ -245,7 +245,7 @@ fn copy_blob_to_path_atomic(
         .and_then(|s| s.to_str())
         .unwrap_or("restored");
     let mut rand_bytes = [0u8; 8];
-    rand::thread_rng().fill_bytes(&mut rand_bytes);
+    rand::rng().fill_bytes(&mut rand_bytes);
     let tmp_path = parent.join(format!(
         ".{file_name}.{}.{}.tmp",
         std::process::id(),

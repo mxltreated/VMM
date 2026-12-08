@@ -521,7 +521,7 @@ pub async fn download_and_launch_installer(
     };
 
     let mut rand_bytes = [0u8; 8];
-    rand::thread_rng().fill_bytes(&mut rand_bytes);
+    rand::rng().fill_bytes(&mut rand_bytes);
     let stage_dir = staging_root.join(format!(
         "vmm-update-{}-{}",
         std::process::id(),
