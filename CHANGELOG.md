@@ -2,6 +2,25 @@
 
 All notable changes to Vintage Mod Manager (VMM) will be documented in this file.
 
+## [2.0.0] - 2026-12-08
+
+### 🔒 Security
+- **dompurify 3.4.18 → 3.5.1**: patches the HIGH-severity nested-form sanitization bypass (GHSA-hrxw-jjj6-2g2j / CVE-2026-144292).
+- **cookie 0.18.2 → 0.18.3**: patches GHSA-8wcq-xq25-7fhm / CVE-2026-140014.
+- **glib 0.18.5 → 0.22.11**: patches the `VariantStrIter` iterator unsoundness (GHSA-wrw7-89jp-8q8g) via a gtk/atk 0.19 refresh (non-Windows targets).
+- All three open GitHub Dependabot alerts resolved; a clean `npm ci` now reports **0 vulnerabilities**.
+
+### 📦 Dependencies
+- **Vite 6 → 8** with **@vitejs/plugin-react 6.3.1**: the Rolldown-based upgrade announced in the 1.4.0 notes is now actually committed to the manifests (previously only present in local installs).
+- **TypeScript 5 → 7**: adds `src/vite-env.d.ts` so CSS side-effect imports pass TypeScript 7's new TS2882 check.
+- **rand 0.8 → 0.10**: `thread_rng()` → `rng()` across all 8 call sites.
+- **base64 0.22 → 0.23** and **dirs 6 → 7**.
+
+### 🛠️ CI & Maintenance
+- Release workflow actions modernized: `actions/checkout` v7.0.1, `actions/setup-node` v7.2.0, `tauri-apps/tauri-action` v1.0.0.
+- The **2.0.0** major reflects the breaking major-version dependency jumps above; no user-facing behavior changes ship in this release.
+- Verified before tagging: clean-install `npm ci` + production build and `cargo check` both green.
+
 ## [1.4.0] - 2026-12-06
 
 ### 🚀 Performance
