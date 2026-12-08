@@ -15,6 +15,7 @@ All notable changes to Vintage Mod Manager (VMM) will be documented in this file
 - **TypeScript 5 → 7**: adds `src/vite-env.d.ts` so CSS side-effect imports pass TypeScript 7's new TS2882 check.
 - **rand 0.8 → 0.10**: `thread_rng()` → `rng()` across all 8 call sites.
 - **base64 0.22 → 0.23** and **dirs 6 → 7**.
+- **@tauri-apps npm packages aligned with the Tauri crates**: api/cli → 2.13.0, plugin-dialog → 2.9.0 (plugin-opener 2.7.3 already matched). The full `cargo update` moved the Rust crates; `tauri build` enforces npm↔crate major/minor parity, so the JS side had to follow.
 
 ### 🛠️ CI & Maintenance
 - Release workflow actions modernized: `actions/checkout` v7.0.1, `actions/setup-node` v7.2.0, `tauri-apps/tauri-action` v1.0.0.
