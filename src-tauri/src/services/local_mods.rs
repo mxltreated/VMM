@@ -555,16 +555,41 @@ pub fn is_newer_version(installed: &str, latest: &str) -> bool {
     clean_lat != clean_inst
 }
 
+fn select_update_release<'a>(
+    releases: &'a [crate::models::ModDbRelease],
+    preferred_game_version: Option<&str>,
+) -> Option<&'a crate::models::ModDbRelease> {
+    if let Some(gv) = preferred_game_version
+        .map(|s| s.trim().trim_start_matches(['v', 'V']))
+        .filter(|s| !s.is_empty())
+    {
+        let gv_lower = gv.to_ascii_lowercase();
+        return releases.iter().find(|r| {
+            r.mainfile.is_some()
+                && r.tags.iter().any(|t| {
+                    let clean_tag = t.trim().trim_start_matches(['v', 'V']).to_ascii_lowercase();
+                    clean_tag == gv_lower || clean_tag.contains(&gv_lower)
+                })
+        });
+    }
+
+    releases
+        .iter()
+        .find(|r| r.mainfile.is_some())
+        .or_else(|| releases.first())
+}
+
 pub async fn check_updates_for_mods(
     client: &ModDbClient,
     mut mods: Vec<LocalMod>,
+    preferred_game_version: Option<&str>,
 ) -> Vec<LocalMod> {
     for m in &mut mods {
         if m.modid.is_empty() {
             continue;
         }
         if let Ok(detail) = client.get_mod_detail(&m.modid).await {
-            if let Some(latest_rel) = detail.releases.first() {
+            if let Some(latest_rel) = select_update_release(&detail.releases, preferred_game_version) {
                 if let Some(ver) = &latest_rel.modversion {
                     m.latest_version = Some(ver.clone());
                     m.latest_download_url = latest_rel.mainfile.clone();
@@ -1046,5 +1071,42 @@ mod tests {
         assert_eq!(parsed_bs.modid, "genelib");
         assert_eq!(parsed_bs.name, "Genelib");
         assert_eq!(parsed_bs.version, "3.2.1");
+    }
+
+    #[test]
+    fn select_update_release_respects_preferred_game_version() {
+        let make_release = |ver: &str, tags: Vec<&str>| crate::models::ModDbRelease {
+            releaseid: 1,
+            mainfile: Some(format!("https://example.com/{ver}.zip")),
+            filename: Some(format!("mod-{ver}.zip")),
+            fileid: None,
+            downloads: Some(0),
+            tags: tags.into_iter().map(String::from).collect(),
+            modidstr: None,
+            modversion: Some(ver.to_string()),
+            created: None,
+            changelog: None,
+        };
+
+        let releases = vec![
+            make_release("2.0.0", vec!["1.23.0", "1.23.1"]),
+            make_release("1.5.0", vec!["1.22.7", "1.22.6"]),
+            make_release("1.4.0", vec!["1.22.7"]),
+        ];
+
+        // With 1.22.7 configured, must pick 1.5.0 and NOT 2.0.0 (which is for 1.23.0+).
+        let picked = select_update_release(&releases, Some("1.22.7")).unwrap();
+        assert_eq!(picked.modversion.as_deref(), Some("1.5.0"));
+
+        // Leading 'v' on game version should still match.
+        let picked_v = select_update_release(&releases, Some("v1.22.7")).unwrap();
+        assert_eq!(picked_v.modversion.as_deref(), Some("1.5.0"));
+
+        // If no release matches the configured game version, return None rather than an incompatible release.
+        assert!(select_update_release(&releases, Some("1.21.0")).is_none());
+
+        // Without a configured game version, fall back to the latest release with a mainfile.
+        let picked_none = select_update_release(&releases, None).unwrap();
+        assert_eq!(picked_none.modversion.as_deref(), Some("2.0.0"));
     }
 }

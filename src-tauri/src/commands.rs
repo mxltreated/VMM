@@ -179,9 +179,19 @@ pub async fn check_mod_updates(
     state: State<'_, AppState>,
 ) -> Result<Vec<LocalMod>, String> {
     let cfg = config_dir(&app)?;
-    let (_, dp) = require_data_path(&cfg)?;
+    let (settings, dp) = require_data_path(&cfg)?;
+    let active_profile_gv = load_profiles(&cfg, Some(&dp))
+        .ok()
+        .and_then(|profiles| {
+            let active_id = settings.active_profile_id.as_deref();
+            profiles
+                .into_iter()
+                .find(|p| active_id.map(|id| id == p.id).unwrap_or(p.is_builtin))
+        })
+        .and_then(|p| p.settings.game_version);
+    let preferred_gv = active_profile_gv.or(settings.preferred_game_version);
     let mods = scan_local_mods(&dp)?;
-    let checked = check_updates_for_mods(&state.moddb, mods).await;
+    let checked = check_updates_for_mods(&state.moddb, mods, preferred_gv.as_deref()).await;
     let next_cache = collect_cached_updates(&checked);
     *state
         .update_cache

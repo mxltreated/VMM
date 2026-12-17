@@ -2,6 +2,11 @@
 
 All notable changes to Vintage Mod Manager (VMM) will be documented in this file.
 
+## [2.0.1] - 2026-12-17
+
+### 🐛 Bug Fixes
+- **Update All game version filtering (#29)**: `check_mod_updates` now filters ModDB releases by the active profile's or global settings' configured Vintage Story game version instead of unconditionally picking the latest release. Prevents **Update All** from installing mod versions built for newer incompatible Vintage Story releases (e.g., `1.23.0+` when running `1.22.7`).
+
 ## [2.0.0] - 2026-12-08
 
 ### 🔒 Security
