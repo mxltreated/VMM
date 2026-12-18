@@ -24,6 +24,28 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Verify release tag matches branch policy
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $isPrerelease = $tag.Contains('-')
+
+          git merge-base --is-ancestor HEAD origin/main 2>$null
+          $onMain = ($LASTEXITCODE -eq 0)
+
+          git merge-base --is-ancestor HEAD origin/beta 2>$null
+          $onBeta = ($LASTEXITCODE -eq 0)
+
+          if (-not $isPrerelease -and -not $onMain) {
+            throw "Stable release tag '$tag' must be on 'main'."
+          }
+          if ($isPrerelease -and -not ($onBeta -or $onMain)) {
+            throw "Prerelease tag '$tag' must be on 'beta' or 'main'."
+          }
+          Write-Host "Tag '$tag' passed branch policy (prerelease=$isPrerelease, onMain=$onMain, onBeta=$onBeta)."
+
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
