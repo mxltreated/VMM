@@ -35,6 +35,9 @@ const RAM_PRESETS: { label: string; mb: number | null }[] = [
   { label: '16 GB', mb: 16384 },
 ];
 
+const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent);
+const GAME_EXE_LABEL = IS_MAC ? 'Vintagestory' : 'Vintagestory.exe';
+
 export function ProfileSettingsDrawer({
   profile,
   localMods,
@@ -68,7 +71,7 @@ export function ProfileSettingsDrawer({
     const selected = await open({
       multiple: false,
       directory: false,
-      title: `Select Vintagestory.exe for ${profile.name}`,
+      title: `Select ${GAME_EXE_LABEL} for ${profile.name}`,
       filters: [{ name: 'Executable', extensions: ['exe'] }],
     });
     if (typeof selected === 'string') {
@@ -288,7 +291,7 @@ export function ProfileSettingsDrawer({
 
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-zinc-300">
-                Custom Vintagestory.exe (optional)
+                Custom {GAME_EXE_LABEL} (optional)
               </label>
               <div className="flex items-center gap-2">
                 <input

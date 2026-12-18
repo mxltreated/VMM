@@ -294,7 +294,27 @@ fn encode_png_icon(bytes: &[u8]) -> Option<String> {
     Some(format!("data:image/png;base64,{}", BASE64.encode(bytes)))
 }
 
+fn system_time_to_ms(time: std::time::SystemTime) -> Option<u64> {
+    time.duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_millis() as u64)
+}
+
+fn read_mod_timestamps(path: &Path) -> (Option<u64>, Option<u64>) {
+    let Ok(meta) = fs::metadata(path) else {
+        return (None, None);
+    };
+    let updated_at = meta.modified().ok().and_then(system_time_to_ms);
+    let installed_at = meta
+        .created()
+        .ok()
+        .and_then(system_time_to_ms)
+        .or(updated_at);
+    (installed_at, updated_at)
+}
+
 pub fn read_mod_zip(path: &Path, filename: String, enabled: bool) -> LocalMod {
+    let (installed_at, updated_at) = read_mod_timestamps(path);
     let fallback_name = filename.trim_end_matches(".zip").to_string();
     let fallback_modid = fallback_name
         .to_lowercase()
@@ -320,6 +340,8 @@ pub fn read_mod_zip(path: &Path, filename: String, enabled: bool) -> LocalMod {
                 latest_download_url: None,
                 latest_filename: None,
                 update_available: false,
+                installed_at,
+                updated_at,
             };
         }
     };
@@ -342,6 +364,8 @@ pub fn read_mod_zip(path: &Path, filename: String, enabled: bool) -> LocalMod {
                 latest_download_url: None,
                 latest_filename: None,
                 update_available: false,
+                installed_at,
+                updated_at,
             };
         }
     };
@@ -462,6 +486,8 @@ pub fn read_mod_zip(path: &Path, filename: String, enabled: bool) -> LocalMod {
         latest_download_url: None,
         latest_filename: None,
         update_available: false,
+        installed_at,
+        updated_at,
     }
 }
 
@@ -845,6 +871,8 @@ mod tests {
                 latest_download_url: Some("https://example.com/carryon.zip".to_string()),
                 latest_filename: Some("carryon_1.1.0.zip".to_string()),
                 update_available: true,
+                installed_at: None,
+                updated_at: None,
             },
             LocalMod {
                 filename: "blank.zip".to_string(),
@@ -861,6 +889,8 @@ mod tests {
                 latest_download_url: None,
                 latest_filename: None,
                 update_available: true,
+                installed_at: None,
+                updated_at: None,
             },
         ];
 

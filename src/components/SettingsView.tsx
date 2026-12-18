@@ -43,6 +43,12 @@ const RETENTION_PRESETS: { label: string; value: number }[] = [
   { label: 'Unlimited', value: 0 },
 ];
 
+const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent);
+const GAME_EXE_LABEL = IS_MAC ? 'Vintagestory' : 'Vintagestory.exe';
+const GAME_EXE_PLACEHOLDER = IS_MAC
+  ? '/Applications/Vintage Story.app/Vintagestory'
+  : 'C:\\...\\Vintagestory\\Vintagestory.exe';
+
 export function SettingsView({
   settings,
   snapshotStats,
@@ -82,7 +88,7 @@ export function SettingsView({
     const selected = await open({
       multiple: false,
       directory: false,
-      title: 'Select Vintagestory.exe',
+      title: `Select ${GAME_EXE_LABEL}`,
       filters: [{ name: 'Executable', extensions: ['exe'] }],
     });
     if (typeof selected === 'string') {
@@ -150,14 +156,14 @@ export function SettingsView({
         <div className="space-y-4">
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-zinc-300">
-              Vintage Story Executable (Vintagestory.exe)
+              Vintage Story Executable ({GAME_EXE_LABEL})
             </label>
             <div className="flex items-center gap-2">
               <input
                 type="text"
                 value={gameExePath}
                 onChange={(e) => setGameExePath(e.target.value)}
-                placeholder="C:\...\Vintagestory\Vintagestory.exe"
+                placeholder={GAME_EXE_PLACEHOLDER}
                 className="flex-1 bg-[#0e1015] border border-white/[0.07] rounded-lg px-3 py-2 text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-amber-500/40"
               />
               <button

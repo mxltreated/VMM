@@ -527,7 +527,7 @@ pub fn launch_game(app: AppHandle, state: State<'_, AppState>) -> Result<GameSta
         .or(settings.game_exe_path.as_deref())
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| {
-            "Vintagestory.exe path is not configured. Please set it in Settings.".to_string()
+            "Vintage Story executable path is not configured. Please set it in Settings.".to_string()
         })?;
 
     let profile_args = active_profile
@@ -892,7 +892,7 @@ pub fn start_dedicated_server(
     let cfg = config_dir(&app)?;
     let (settings, dp) = require_data_path(&cfg)?;
     let exe_path = detect_server_exe(settings.game_exe_path.as_deref())
-        .ok_or_else(|| "VintagestoryServer.exe could not be found near your game installation.".to_string())?;
+        .ok_or_else(|| "VintagestoryServer could not be found near your game installation.".to_string())?;
     let srv_dp = default_server_data_path(&dp);
     ensure_server_config_exists(&srv_dp, Some(&exe_path))?;
     let mods = mods_dir(&dp);
@@ -981,7 +981,7 @@ pub async fn restart_dedicated_server(
     let cfg = config_dir(&app)?;
     let (settings, dp) = require_data_path(&cfg)?;
     let exe_path = detect_server_exe(settings.game_exe_path.as_deref())
-        .ok_or_else(|| "VintagestoryServer.exe could not be found near your game installation.".to_string())?;
+        .ok_or_else(|| "VintagestoryServer could not be found near your game installation.".to_string())?;
     let srv_dp = default_server_data_path(&dp);
     ensure_server_config_exists(&srv_dp, Some(&exe_path))?;
     let mods = mods_dir(&dp);

@@ -177,3 +177,83 @@ jobs:
           $sumsPath = Join-Path $env:RUNNER_TEMP "SHA256SUMS.txt"
           [System.IO.File]::WriteAllLines($sumsPath, $sumLines, [System.Text.UTF8Encoding]::new($false))
           gh release upload "$env:RELEASE_TAG" $zipPath $sumsPath --clobber
+
+  publish-macos:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify release tag matches branch policy
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          tag="$RELEASE_TAG"
+          if [[ "$tag" == *-* ]]; then is_pre=1; else is_pre=0; fi
+          if git merge-base --is-ancestor HEAD origin/main 2>/dev/null; then on_main=1; else on_main=0; fi
+          if git merge-base --is-ancestor HEAD origin/beta 2>/dev/null; then on_beta=1; else on_beta=0; fi
+          if [[ "$is_pre" -eq 0 && "$on_main" -eq 0 ]]; then
+            echo "Stable release tag '$tag' must be on 'main'." >&2
+            exit 1
+          fi
+          if [[ "$is_pre" -eq 1 && "$on_beta" -eq 0 && "$on_main" -eq 0 ]]; then
+            echo "Prerelease tag '$tag' must be on 'beta' or 'main'." >&2
+            exit 1
+          fi
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20
+
+      - name: Setup Rust (universal macOS targets)
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Install frontend dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Build and publish macOS Tauri universal release
+        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: 'Vintage Mod Manager ${{ github.ref_name }}'
+          releaseDraft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          args: ${{ contains(github.ref_name, '-') && '--target universal-apple-darwin --bundles app' || '--target universal-apple-darwin --bundles app,dmg' }}
+
+      - name: Upload macOS universal zip and checksums for OTA updates
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          app_path="$(find src-tauri/target/universal-apple-darwin/release/bundle/macos -maxdepth 1 -name '*.app' | head -n 1)"
+          if [[ -z "$app_path" || ! -d "$app_path" ]]; then
+            echo "Expected macOS .app bundle not found" >&2
+            exit 1
+          fi
+          zip_path="$RUNNER_TEMP/VMM-macos-universal.zip"
+          rm -f "$zip_path"
+          ditto -c -k --sequesterRsrc --keepParent "$app_path" "$zip_path"
+
+          sums_path="$RUNNER_TEMP/SHA256SUMS-macos.txt"
+          : > "$sums_path"
+          for asset in "$zip_path" src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg; do
+            if [[ -f "$asset" ]]; then
+              hash="$(shasum -a 256 "$asset" | awk '{print $1}')"
+              leaf="$(basename "$asset")"
+              echo "$hash  $leaf" >> "$sums_path"
+            fi
+          done
+          gh release upload "$RELEASE_TAG" "$zip_path" "$sums_path" --clobber
