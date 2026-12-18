@@ -106,6 +106,39 @@ pub fn detect_vintage_story_paths() -> DetectedPaths {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    {
+        if detected.data_path.is_none() {
+            if let Some(home) = dirs::home_dir() {
+                let config_data = home.join(".config").join("VintagestoryData");
+                if config_data.is_dir() {
+                    detected.data_path = Some(config_data.to_string_lossy().to_string());
+                }
+            }
+        }
+
+        if detected.game_exe_path.is_none() {
+            let mut mac_candidates: Vec<PathBuf> = vec![
+                PathBuf::from("/Applications/Vintage Story.app/Vintagestory"),
+                PathBuf::from("/Applications/Vintage Story.app/Contents/MacOS/Vintagestory"),
+                PathBuf::from("/Applications/Vintagestory.app/Vintagestory"),
+                PathBuf::from("/Applications/Vintagestory.app/Contents/MacOS/Vintagestory"),
+            ];
+            if let Some(home) = dirs::home_dir() {
+                let user_apps = home.join("Applications");
+                mac_candidates.push(user_apps.join("Vintage Story.app/Vintagestory"));
+                mac_candidates.push(user_apps.join("Vintage Story.app/Contents/MacOS/Vintagestory"));
+                mac_candidates.push(user_apps.join("Vintagestory.app/Vintagestory"));
+            }
+            for candidate in mac_candidates {
+                if candidate.is_file() {
+                    detected.game_exe_path = Some(candidate.to_string_lossy().to_string());
+                    break;
+                }
+            }
+        }
+    }
+
     if detected.game_exe_path.is_none() {
         let mut candidates: Vec<PathBuf> = vec![
             PathBuf::from(r"C:\Program Files\Vintagestory\Vintagestory.exe"),
@@ -360,7 +393,9 @@ async fn fetch_verified_release_asset(
     let mut fallback_zip: Option<(String, String, Option<String>)> = None;
     let mut exe_asset: Option<(String, String, Option<String>)> = None;
     let mut msi_asset: Option<(String, String, Option<String>)> = None;
+    let mut dmg_asset: Option<(String, String, Option<String>)> = None;
     let mut checksums_url: Option<String> = None;
+    let mut fallback_checksums_url: Option<String> = None;
 
     if let Some(assets) = json.get("assets").and_then(|v| v.as_array()) {
         for asset in assets {
@@ -374,24 +409,63 @@ async fn fetch_verified_release_asset(
             let dl_str = valid_dl.to_string();
             let lower_name = name.to_ascii_lowercase();
 
-            if lower_name == "sha256sums.txt" {
-                checksums_url = Some(dl_str);
-                continue;
+            #[cfg(target_os = "macos")]
+            {
+                if lower_name == "sha256sums-macos.txt" {
+                    checksums_url = Some(dl_str);
+                    continue;
+                }
+                if lower_name == "sha256sums.txt" {
+                    fallback_checksums_url = Some(dl_str);
+                    continue;
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                if lower_name == "sha256sums.txt" {
+                    checksums_url = Some(dl_str);
+                    continue;
+                }
+                let _ = &mut fallback_checksums_url;
             }
 
             let api_sha256 = parse_api_sha256_digest(asset);
-            if lower_name == "vmm-windows-x64.zip" && preferred_zip.is_none() {
-                preferred_zip = Some((name.to_string(), dl_str, api_sha256));
-            } else if lower_name.ends_with(".zip") && fallback_zip.is_none() {
-                fallback_zip = Some((name.to_string(), dl_str, api_sha256));
-            } else if lower_name.ends_with(".exe") && exe_asset.is_none() {
-                exe_asset = Some((name.to_string(), dl_str, api_sha256));
-            } else if lower_name.ends_with(".msi") && msi_asset.is_none() {
-                msi_asset = Some((name.to_string(), dl_str, api_sha256));
+            #[cfg(target_os = "macos")]
+            {
+                if lower_name == "vmm-macos-universal.zip" && preferred_zip.is_none() {
+                    preferred_zip = Some((name.to_string(), dl_str, api_sha256));
+                } else if (lower_name == "vmm-macos-arm64.zip"
+                    || lower_name == "vmm-macos-x64.zip"
+                    || (lower_name.contains("macos") && lower_name.ends_with(".zip")))
+                    && fallback_zip.is_none()
+                {
+                    fallback_zip = Some((name.to_string(), dl_str, api_sha256));
+                } else if lower_name.ends_with(".dmg") && dmg_asset.is_none() {
+                    dmg_asset = Some((name.to_string(), dl_str, api_sha256));
+                }
+                let _ = (&mut exe_asset, &mut msi_asset);
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                if lower_name == "vmm-windows-x64.zip" && preferred_zip.is_none() {
+                    preferred_zip = Some((name.to_string(), dl_str, api_sha256));
+                } else if lower_name.ends_with(".zip") && fallback_zip.is_none() {
+                    fallback_zip = Some((name.to_string(), dl_str, api_sha256));
+                } else if lower_name.ends_with(".exe") && exe_asset.is_none() {
+                    exe_asset = Some((name.to_string(), dl_str, api_sha256));
+                } else if lower_name.ends_with(".msi") && msi_asset.is_none() {
+                    msi_asset = Some((name.to_string(), dl_str, api_sha256));
+                }
+                let _ = &mut dmg_asset;
             }
         }
     }
 
+    let checksums_url = checksums_url.or(fallback_checksums_url);
+
+    #[cfg(target_os = "macos")]
+    let chosen = preferred_zip.or(fallback_zip).or(dmg_asset);
+    #[cfg(not(target_os = "macos"))]
     let chosen = preferred_zip
         .or(fallback_zip)
         .or(exe_asset)
@@ -512,6 +586,8 @@ pub async fn download_and_launch_installer(
     let lower_asset = release.asset_name.to_ascii_lowercase();
     let (mode, safe_asset_file) = if lower_asset.ends_with(".zip") {
         ("zip", "update.zip")
+    } else if lower_asset.ends_with(".dmg") {
+        ("dmg", "update.dmg")
     } else if lower_asset.ends_with(".msi") {
         ("msi", "update-setup.msi")
     } else if lower_asset.ends_with(".exe") {
@@ -666,7 +742,88 @@ pub async fn download_and_launch_installer(
                 .map_err(|e| format!("Failed to launch update helper: {e}"))?;
         }
 
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            if mode == "dmg" {
+                std::process::Command::new("open")
+                    .arg(&dest)
+                    .spawn()
+                    .map_err(|e| format!("Failed to open downloaded DMG: {e}"))?;
+            } else if mode == "zip" {
+                let extract_dir = stage_dir.join("extracted");
+                fs::create_dir_all(&extract_dir)
+                    .map_err(|e| format!("Failed to create extract directory: {e}"))?;
+                let status = std::process::Command::new("ditto")
+                    .args(["-x", "-k"])
+                    .arg(&dest)
+                    .arg(&extract_dir)
+                    .status()
+                    .map_err(|e| format!("Failed to extract macOS update archive: {e}"))?;
+                if !status.success() {
+                    return Err("ditto failed to extract macOS update archive".to_string());
+                }
+
+                let new_app = fs::read_dir(&extract_dir)
+                    .map_err(|e| format!("Failed to inspect extracted update: {e}"))?
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .find(|p| p.is_dir() && p.extension().and_then(|e| e.to_str()) == Some("app"))
+                    .ok_or_else(|| "Update archive did not contain a .app bundle".to_string())?;
+
+                let current_exe = std::env::current_exe()
+                    .map_err(|e| format!("Failed to locate current executable: {e}"))?;
+                let target_app = current_exe
+                    .ancestors()
+                    .find(|p| p.extension().and_then(|e| e.to_str()) == Some("app"))
+                    .map(|p| p.to_path_buf())
+                    .ok_or_else(|| {
+                        "In-app macOS updates require running from an installed .app bundle".to_string()
+                    })?;
+
+                let pid = std::process::id();
+                let script_path = stage_dir.join("apply-update.sh");
+                let script = r#"#!/bin/sh
+set -eu
+PARENT_PID="$1"
+NEW_APP="$2"
+TARGET_APP="$3"
+STAGE_DIR="$4"
+BAK_APP="${TARGET_APP}.bak"
+
+while kill -0 "$PARENT_PID" 2>/dev/null; do
+  sleep 0.25
+done
+
+rm -rf "$BAK_APP"
+if [ -d "$TARGET_APP" ]; then
+  mv "$TARGET_APP" "$BAK_APP"
+fi
+
+if mv "$NEW_APP" "$TARGET_APP"; then
+  rm -rf "$BAK_APP"
+  xattr -cr "$TARGET_APP" 2>/dev/null || true
+  open "$TARGET_APP" 2>/dev/null || true
+else
+  if [ -d "$BAK_APP" ]; then
+    mv "$BAK_APP" "$TARGET_APP"
+  fi
+fi
+
+rm -rf "$STAGE_DIR"
+"#;
+                write_file_atomic(&script_path, script.as_bytes())?;
+                std::process::Command::new("/bin/sh")
+                    .arg(&script_path)
+                    .arg(pid.to_string())
+                    .arg(&new_app)
+                    .arg(&target_app)
+                    .arg(&stage_dir)
+                    .spawn()
+                    .map_err(|e| format!("Failed to launch macOS update helper: {e}"))?;
+            }
+        }
+
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             let _ = (mode, &stage_dir);
         }

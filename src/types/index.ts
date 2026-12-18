@@ -40,6 +40,8 @@ export interface LocalMod {
   latestDownloadUrl: string | null;
   latestFilename: string | null;
   updateAvailable: boolean;
+  installedAt?: number | null;
+  updatedAt?: number | null;
 }
 
 export interface ProfileSettings {

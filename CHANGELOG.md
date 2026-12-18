@@ -2,6 +2,34 @@
 
 All notable changes to Vintage Mod Manager (VMM) will be documented in this file.
 
+## [2.1.0-beta.1] - 2026-12-18
+
+> **Beta Release** — Delivered via the `beta` branch and opt-in prerelease OTA channel.
+
+### ✨ New Features
+- **Mod Order Sorting (#30)**: Sort installed mods in ascending or descending order by **Name**, **Recently Updated**, or **Recently Installed** directly from the **Installed Mods** toolbar.
+  - Backed by filesystem timestamps (`updatedAt` from `meta.modified()` and `installedAt` from `meta.created()` with fallback to `meta.modified()`), so sorting works immediately for all already-installed mods with zero migration.
+  - Defaults to **Name (A–Z)**; switching to a date sort defaults to **newest first** (`desc`).
+  - Selected sort mode and direction persist across restarts via `localStorage`.
+  - Displays a subtle relative timestamp badge (e.g., `Updated 2h ago`, `Installed 3d ago`) with the full local date/time tooltip when sorting by date.
+- **Full macOS Support**: VMM now runs natively as a first-class macOS application alongside Windows.
+  - **Automatic path detection**: Detects `/Applications` and `~/Applications` installs of `Vintage Story.app` and `Vintagestory.app` (both flat root bundle layout and `Contents/MacOS/`), plus `~/Library/Application Support/VintagestoryData` and `~/.config/VintagestoryData`.
+  - **Server detection**: `detect_server_exe` locates `VintagestoryServer` alongside the client binary and across macOS application directories.
+  - **OS-aware UI & errors**: Settings, Profile Settings, and Onboarding file pickers, labels, and placeholders adapt to macOS (`Vintagestory`, `/Applications/Vintage Story.app/Vintagestory`) vs Windows (`Vintagestory.exe`, `C:\...\Vintagestory\Vintagestory.exe`).
+- **macOS Universal OTA Auto-Updates**:
+  - Release workflow now builds and publishes **`VMM-macos-universal.zip`** (supporting both **Apple Silicon `arm64`** and **Intel `x86_64`** Macs) with a dedicated **`SHA256SUMS-macos.txt`** checksum manifest.
+  - In-app updater verifies SHA-256 checksums, extracts `.app` bundles with `ditto` to preserve symlinks and permissions, performs an atomic swap with `.bak` rollback, clears `com.apple.quarantine` on the updated bundle, and relaunches automatically.
+  - Falls back to opening `.dmg` assets when available for stable releases.
+
+### 🎨 UI / UX Polish
+- **Animated Sort Dropdown**: Replaced the native `<select>` with a custom animated popover menu featuring smooth fade/scale/slide transitions, rotating chevron, frosted backdrop (`backdrop-blur-md`), active amber highlight with checkmark, click-outside/`Escape` dismissal, and tactile press feedback on the asc/desc toggle button.
+- **Toolbar Responsive Wrapping**: Added `flex-wrap`, `min-w-0`, and `shrink-0` constraints to the **Installed Mods** toolbar so search, filter tabs, sort dropdown, and action buttons wrap cleanly without overlapping on narrower windows.
+
+### 🛠️ CI & Branch Workflow
+- **Dedicated `beta` Branch**: Established `beta` for development and prerelease OTA builds (`vX.Y.Z-beta.N`) while keeping `main` for stable live releases (`vX.Y.Z`).
+- **Release Tag Policy Guard**: Added branch verification to `.github/workflows/release.yml` so stable tags must originate from `main` and prerelease tags must originate from `beta` or `main`.
+- **Dependabot Targeting**: Updated `.github/dependabot.yml` so dependency update PRs target `beta` first.
+
 ## [2.0.1] - 2026-12-17
 
 ### 🐛 Bug Fixes

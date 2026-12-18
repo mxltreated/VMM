@@ -91,6 +91,10 @@ pub struct LocalMod {
     pub latest_download_url: Option<String>,
     pub latest_filename: Option<String>,
     pub update_available: bool,
+    #[serde(default)]
+    pub installed_at: Option<u64>,
+    #[serde(default)]
+    pub updated_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

@@ -38,9 +38,29 @@ pub fn detect_server_exe(game_exe_path: Option<&str>) -> Option<String> {
     if let Some(client_exe) = game_exe_path {
         let p = Path::new(client_exe);
         if let Some(parent) = p.parent() {
-            let sibling = parent.join("VintagestoryServer.exe");
-            if sibling.is_file() {
-                return Some(sibling.to_string_lossy().to_string());
+            for name in ["VintagestoryServer.exe", "VintagestoryServer"] {
+                let sibling = parent.join(name);
+                if sibling.is_file() {
+                    return Some(sibling.to_string_lossy().to_string());
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut mac_fallbacks: Vec<PathBuf> = vec![
+            PathBuf::from("/Applications/Vintage Story.app/VintagestoryServer"),
+            PathBuf::from("/Applications/Vintagestory.app/VintagestoryServer"),
+        ];
+        if let Some(home) = dirs::home_dir() {
+            let user_apps = home.join("Applications");
+            mac_fallbacks.push(user_apps.join("Vintage Story.app/VintagestoryServer"));
+            mac_fallbacks.push(user_apps.join("Vintagestory.app/VintagestoryServer"));
+        }
+        for c in mac_fallbacks {
+            if c.is_file() {
+                return Some(c.to_string_lossy().to_string());
             }
         }
     }
@@ -191,7 +211,7 @@ pub fn ensure_server_config_exists(
     };
 
     if !status.success() && !cfg_path.is_file() {
-        return Err("VintagestoryServer.exe --genconfig failed to create serverconfig.json".to_string());
+        return Err("VintagestoryServer --genconfig failed to create serverconfig.json".to_string());
     }
 
     Ok(())

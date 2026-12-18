@@ -2,8 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   ArrowUpCircle,
+  Check,
   CheckCircle2,
+  ChevronDown,
   FolderOpen,
   History,
   Loader2,
@@ -65,6 +69,52 @@ interface InstalledModsViewProps {
 }
 
 type FilterMode = 'all' | 'enabled' | 'disabled' | 'updates' | 'pinned';
+type SortMode = 'name' | 'updated' | 'installed';
+type SortDirection = 'asc' | 'desc';
+
+const SORT_OPTIONS: { value: SortMode; label: string }[] = [
+  { value: 'name', label: 'Name' },
+  { value: 'updated', label: 'Recently Updated' },
+  { value: 'installed', label: 'Recently Installed' },
+];
+
+const SORT_MODE_STORAGE_KEY = 'vmm.installedMods.sortMode';
+const SORT_DIR_STORAGE_KEY = 'vmm.installedMods.sortDir';
+
+function loadInitialSortMode(): SortMode {
+  try {
+    const raw = window.localStorage.getItem(SORT_MODE_STORAGE_KEY);
+    if (raw === 'name' || raw === 'updated' || raw === 'installed') return raw;
+  } catch {
+    // ignore storage access errors
+  }
+  return 'name';
+}
+
+function loadInitialSortDir(mode: SortMode): SortDirection {
+  try {
+    const raw = window.localStorage.getItem(SORT_DIR_STORAGE_KEY);
+    if (raw === 'asc' || raw === 'desc') return raw;
+  } catch {
+    // ignore storage access errors
+  }
+  return mode === 'name' ? 'asc' : 'desc';
+}
+
+function formatRelativeTime(timestampMs: number): string {
+  const diffSec = Math.round((Date.now() - timestampMs) / 1000);
+  if (diffSec < 60) return 'just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 30) return `${diffDay}d ago`;
+  const diffMonth = Math.floor(diffDay / 30);
+  if (diffMonth < 12) return `${diffMonth}mo ago`;
+  const diffYear = Math.floor(diffDay / 365);
+  return `${diffYear}y ago`;
+}
 
 export function InstalledModsView({
   mods,
@@ -93,6 +143,45 @@ export function InstalledModsView({
 }: InstalledModsViewProps) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterMode>('all');
+  const [sortMode, setSortMode] = useState<SortMode>(loadInitialSortMode);
+  const [sortDir, setSortDir] = useState<SortDirection>(() =>
+    loadInitialSortDir(loadInitialSortMode())
+  );
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const sortMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!sortMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (sortMenuRef.current && !sortMenuRef.current.contains(e.target as Node)) {
+        setSortMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSortMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [sortMenuOpen]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SORT_MODE_STORAGE_KEY, sortMode);
+      window.localStorage.setItem(SORT_DIR_STORAGE_KEY, sortDir);
+    } catch {
+      // ignore storage access errors
+    }
+  }, [sortMode, sortDir]);
+
+  const handleSortModeChange = useCallback((next: SortMode) => {
+    setSortMode(next);
+    setSortDir(next === 'name' ? 'asc' : 'desc');
+    setSortMenuOpen(false);
+  }, []);
   const [pendingUpdateMod, setPendingUpdateMod] = useState<LocalMod | null>(null);
   const [updatingModIds, setUpdatingModIds] = useState<Set<string>>(() => new Set());
   const [recentlyUpdatedModIds, setRecentlyUpdatedModIds] = useState<Set<string>>(
@@ -333,6 +422,18 @@ export function InstalledModsView({
     };
     const compareByName = (a: LocalMod, b: LocalMod) =>
       a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+    const dirMultiplier = sortDir === 'asc' ? 1 : -1;
+    const compareMods = (a: LocalMod, b: LocalMod) => {
+      if (sortMode === 'updated' || sortMode === 'installed') {
+        const aTime = (sortMode === 'updated' ? a.updatedAt : a.installedAt) ?? 0;
+        const bTime = (sortMode === 'updated' ? b.updatedAt : b.installedAt) ?? 0;
+        if (aTime !== bTime) {
+          return (aTime - bTime) * dirMultiplier;
+        }
+        return compareByName(a, b);
+      }
+      return (sortTier(a) - sortTier(b)) || compareByName(a, b) * dirMultiplier;
+    };
 
     const base = mods.filter((m) => {
       const modKey = m.modid.toLowerCase();
@@ -351,9 +452,7 @@ export function InstalledModsView({
       return true;
     });
     if (!q) {
-      return [...base].sort(
-        (a, b) => sortTier(a) - sortTier(b) || compareByName(a, b)
-      );
+      return [...base].sort(compareMods);
     }
 
     return base
@@ -367,20 +466,15 @@ export function InstalledModsView({
         ]),
       }))
       .filter((entry) => entry.score > 0)
-      .sort(
-        (a, b) =>
-          b.score - a.score ||
-          sortTier(a.mod) - sortTier(b.mod) ||
-          compareByName(a.mod, b.mod)
-      )
+      .sort((a, b) => b.score - a.score || compareMods(a.mod, b.mod))
       .map((entry) => entry.mod);
-  }, [mods, search, filter, recentlyUpdatedModIds, pinnedMap]);
+  }, [mods, search, filter, sortMode, sortDir, recentlyUpdatedModIds, pinnedMap]);
 
   return (
     <div className="flex flex-col h-full">
       <div className="px-6 py-4 border-b border-white/[0.05] flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 flex-1 min-w-[240px]">
-          <div className="relative flex-1 max-w-xs">
+        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
+          <div className="relative flex-1 min-w-[160px] max-w-xs">
             <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -414,9 +508,84 @@ export function InstalledModsView({
               </button>
             ))}
           </div>
+
+          <div
+            ref={sortMenuRef}
+            className="relative flex items-center gap-1 shrink-0 bg-[#161922] border border-white/[0.07] rounded-lg px-2 py-1 text-xs"
+          >
+            <button
+              type="button"
+              aria-label="Sort installed mods"
+              aria-haspopup="listbox"
+              aria-expanded={sortMenuOpen}
+              onClick={() => setSortMenuOpen((open) => !open)}
+              className="flex items-center gap-1.5 text-zinc-300 hover:text-zinc-100 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <span>{SORT_OPTIONS.find((o) => o.value === sortMode)?.label ?? 'Name'}</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-zinc-400 transition-transform duration-200 ${
+                  sortMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            <div
+              role="listbox"
+              aria-label="Sort options"
+              className={`absolute right-0 top-full mt-1.5 w-44 rounded-lg border border-white/[0.09] bg-[#161922]/95 backdrop-blur-md shadow-xl shadow-black/40 p-1 z-30 origin-top-right transition-all duration-150 ease-out ${
+                sortMenuOpen
+                  ? 'opacity-100 scale-100 translate-y-0 pointer-events-auto'
+                  : 'opacity-0 scale-95 -translate-y-1 pointer-events-none'
+              }`}
+            >
+              {SORT_OPTIONS.map((opt) => {
+                const active = opt.value === sortMode;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    onClick={() => handleSortModeChange(opt.value)}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-amber-500/15 text-amber-300'
+                        : 'text-zinc-300 hover:bg-white/[0.06] hover:text-zinc-100'
+                    }`}
+                  >
+                    <span>{opt.label}</span>
+                    {active && <Check className="w-3.5 h-3.5 text-amber-400" />}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="w-px h-3.5 bg-white/[0.08] mx-0.5" />
+            <button
+              type="button"
+              onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+              title={
+                sortMode === 'name'
+                  ? sortDir === 'asc'
+                    ? 'Ascending (A–Z)'
+                    : 'Descending (Z–A)'
+                  : sortDir === 'desc'
+                    ? 'Newest first'
+                    : 'Oldest first'
+              }
+              aria-label="Toggle sort direction"
+              className="p-0.5 rounded text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-all duration-150 cursor-pointer active:scale-90"
+            >
+              {sortDir === 'asc' ? (
+                <ArrowUp className="w-3.5 h-3.5" />
+              ) : (
+                <ArrowDown className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           {(unpinnedUpdatableMods.length > 0 || updateAllPhase !== 'idle') ? (
             <button
               ref={updateAllBtnRef}
@@ -629,6 +798,19 @@ export function InstalledModsView({
                         <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-white/[0.05] text-zinc-400">
                           v{mod.version}
                         </span>
+                        {(sortMode === 'updated' || sortMode === 'installed') && (() => {
+                          const ts = sortMode === 'updated' ? mod.updatedAt : mod.installedAt;
+                          if (!ts) return null;
+                          const label = sortMode === 'updated' ? 'Updated' : 'Installed';
+                          return (
+                            <span
+                              title={`${label} ${new Date(ts).toLocaleString()}`}
+                              className="text-[11px] font-mono text-zinc-400 bg-white/[0.04] px-1.5 py-0.5 rounded"
+                            >
+                              {label} {formatRelativeTime(ts)}
+                            </span>
+                          );
+                        })()}
                         {isDrifted ? (
                           <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
                             <Pin className="w-2.5 h-2.5" />

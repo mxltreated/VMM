@@ -665,6 +665,8 @@ mod tests {
             latest_download_url: None,
             latest_filename: None,
             update_available: false,
+            installed_at: None,
+            updated_at: None,
         }
     }
 
