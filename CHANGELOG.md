@@ -2,9 +2,9 @@
 
 All notable changes to Vintage Mod Manager (VMM) will be documented in this file.
 
-## [2.1.0-beta.1] - 2026-12-18
+## [2.1.0] - 2026-12-21
 
-> **Beta Release** — Delivered via the `beta` branch and opt-in prerelease OTA channel.
+> **Stable Release** — Promoted from `2.1.0-beta.1` with mod order sorting, full macOS support, and universal macOS OTA auto-updates.
 
 ### ✨ New Features
 - **Mod Order Sorting (#30)**: Sort installed mods in ascending or descending order by **Name**, **Recently Updated**, or **Recently Installed** directly from the **Installed Mods** toolbar.
